@@ -168,6 +168,7 @@ export const DocumentReviewWorkspace: React.FC<DocumentReviewWorkspaceProps> = (
   }, [preselectedCustomerId, selectedParty, initialData.customerName, initialData.customerNameEnglish]);
 
   const missingKeyWarning = extraction.warnings?.find((w) => w.code === 'AI_KEY_MISSING');
+  const aiFailedWarning = extraction.warnings?.find((w) => w.code === 'AI_EXTRACTION_FAILED');
 
   const itemsMissingPriceCount = useMemo(
     () => items.filter((it) => it.name.trim() && (it.total === null || it.total === undefined)).length,
@@ -620,6 +621,17 @@ export const DocumentReviewWorkspace: React.FC<DocumentReviewWorkspaceProps> = (
                   <p className="text-slate-700 leading-relaxed">
                     Add <span className="font-mono text-[11px]">GEMINI_API_KEY</span> in <strong>Settings &gt; Secrets</strong> to automatically read Hindi &amp; English handwriting. You can still log the item and price below while looking at the photo.
                   </p>
+                </div>
+              </div>
+            )}
+
+            {/* Honest AI Extraction Failure Notice */}
+            {aiFailedWarning && (
+              <div className="p-3.5 rounded-[22px] bg-amber-50/90 backdrop-blur-xl ring-1 ring-amber-200/80 text-amber-800 text-xs flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">Could not auto-read this photo</p>
+                  <p className="text-slate-700 leading-relaxed">{aiFailedWarning.message}</p>
                 </div>
               </div>
             )}

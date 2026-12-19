@@ -23,16 +23,24 @@ const MAX_FILE_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
 const MAX_PDF_PAGES_TO_RENDER = 5;
 
 let aiClient: GoogleGenAI | null = null;
+let cachedApiKey: string | null = null;
 function getAiClient(): GoogleGenAI | null {
-  if (!aiClient && process.env.GEMINI_API_KEY) {
+  const key = (process.env.GEMINI_API_KEY || '').trim();
+  if (!key) {
+    aiClient = null;
+    cachedApiKey = null;
+    return null;
+  }
+  if (!aiClient || cachedApiKey !== key) {
     aiClient = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
+      apiKey: key,
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
         },
       },
     });
+    cachedApiKey = key;
   }
   return aiClient;
 }
@@ -234,6 +242,18 @@ class NodeCanvasFactory {
   }
 }
 
+async function prepareImagePreview(imageBuffer: Buffer): Promise<{ previewDataUrl: string }> {
+  const previewBuffer = await sharp(imageBuffer)
+    .rotate()
+    .resize({ width: 1280, withoutEnlargement: true })
+    .jpeg({ quality: 84 })
+    .toBuffer();
+
+  return {
+    previewDataUrl: `data:image/jpeg;base64,${previewBuffer.toString('base64')}`,
+  };
+}
+
 async function preprocessImageForOcr(imageBuffer: Buffer): Promise<{ ocrBuffer: Buffer; previewDataUrl: string }> {
   // Auto-orient EXIF rotation, normalize contrast, grayscale & sharpen for clean OCR
   const oriented = sharp(imageBuffer).rotate();
@@ -253,15 +273,151 @@ async function preprocessImageForOcr(imageBuffer: Buffer): Promise<{ ocrBuffer: 
     .png()
     .toBuffer();
 
-  const previewBuffer = await sharp(imageBuffer)
-    .rotate()
-    .resize({ width: 1200, withoutEnlargement: true })
-    .png()
-    .toBuffer();
+  const { previewDataUrl } = await prepareImagePreview(imageBuffer);
 
   return {
     ocrBuffer,
-    previewDataUrl: `data:image/png;base64,${previewBuffer.toString('base64')}`,
+    previewDataUrl,
+  };
+}
+
+function normalizeUnitLabel(rawUnit: string | null | undefined): string | null {
+  if (!rawUnit) return null;
+  const u = rawUnit.trim().toLowerCase().replace(/\./g, '');
+  if (!u) return null;
+  if (['kg', 'kgs', 'kilo', 'kilos', 'kilogram', 'kilograms', 'किलो', 'किग्रा'].includes(u)) return 'kg';
+  if (['g', 'gm', 'gms', 'gram', 'grams', 'ग्राम'].includes(u)) return 'gm';
+  if (['l', 'lt', 'ltr', 'ltrs', 'liter', 'liters', 'litre', 'litres', 'लीटर'].includes(u)) return 'L';
+  if (['ml', 'मिली'].includes(u)) return 'ml';
+  if (['pc', 'pcs', 'pic', 'pics', 'pis', 'pce', 'piece', 'pieces', 'no', 'nos', 'पीस'].includes(u)) return 'pc';
+  if (['pkt', 'pkts', 'pack', 'packs', 'packet', 'packets', 'pckt', 'पैकेट'].includes(u)) return 'pkt';
+  if (['bag', 'bags', 'bori', 'बोरी'].includes(u)) return 'bag';
+  if (['dz', 'doz', 'dozen', 'दर्जन'].includes(u)) return 'dz';
+  if (['box', 'boxes', 'डिब्बा'].includes(u)) return 'box';
+  return rawUnit.trim();
+}
+
+function formatReadableExtractionText(data: StructuredInvoiceData): string {
+  const lines: string[] = [];
+  if (data.customerName) lines.push(data.customerName);
+  if (data.sellerName && data.sellerName !== data.customerName) lines.push(`From: ${data.sellerName}`);
+  for (const it of data.items) {
+    const qtyPart = it.quantity !== null && it.quantity !== undefined ? `${it.quantity}` : '';
+    const unitPart = it.unit ? ` ${it.unit}` : '';
+    const pricePart = it.total !== null && it.total !== undefined ? ` — ₹${it.total}` : ' (price missing)';
+    lines.push(`${qtyPart}${unitPart} ${it.name}${pricePart}`.trim());
+  }
+  if (data.totalAmount !== null && data.totalAmount !== undefined) {
+    lines.push(`Total: ₹${data.totalAmount}`);
+  }
+  if (data.notes) lines.push(`Note: ${data.notes}`);
+  return lines.join('\n').trim();
+}
+
+function normalizeExtractedData(parsed: any): StructuredInvoiceData {
+  const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+  const items: ExtractedLineItem[] = rawItems
+    .filter((it: any) => it && typeof it.name === 'string' && it.name.trim())
+    .map((it: any) => {
+      const trimmedName = it.name.trim();
+      const name =
+        /^[a-z]/.test(trimmedName) && !trimmedName.includes('(')
+          ? trimmedName.charAt(0).toUpperCase() + trimmedName.slice(1)
+          : trimmedName;
+      const quantity =
+        typeof it.quantity === 'number' && Number.isFinite(it.quantity) && it.quantity > 0
+          ? it.quantity
+          : null;
+      const unit = normalizeUnitLabel(it.unit);
+      const totalRaw =
+        typeof it.total === 'number' && Number.isFinite(it.total) && it.total > 0 ? it.total : null;
+      const unitPriceRaw =
+        typeof it.unitPrice === 'number' && Number.isFinite(it.unitPrice) && it.unitPrice > 0
+          ? it.unitPrice
+          : null;
+      const total =
+        totalRaw !== null
+          ? totalRaw
+          : unitPriceRaw !== null && quantity !== null
+          ? Math.round(unitPriceRaw * quantity * 100) / 100
+          : null;
+      const unitPrice =
+        unitPriceRaw !== null
+          ? unitPriceRaw
+          : total !== null && quantity !== null && quantity > 0
+          ? Math.round((total / quantity) * 100) / 100
+          : null;
+
+      return {
+        name,
+        quantity,
+        unit,
+        unitPrice,
+        discount: typeof it.discount === 'number' && Number.isFinite(it.discount) ? it.discount : null,
+        taxRate: typeof it.taxRate === 'number' && Number.isFinite(it.taxRate) ? it.taxRate : null,
+        cgst: typeof it.cgst === 'number' && Number.isFinite(it.cgst) ? it.cgst : null,
+        sgst: typeof it.sgst === 'number' && Number.isFinite(it.sgst) ? it.sgst : null,
+        igst: typeof it.igst === 'number' && Number.isFinite(it.igst) ? it.igst : null,
+        total,
+      };
+    });
+
+  const pricedItems = items.filter((it) => it.total !== null);
+  const itemsSum =
+    pricedItems.length > 0
+      ? Math.round(pricedItems.reduce((sum, it) => sum + (it.total || 0), 0) * 100) / 100
+      : null;
+
+  const rawTotal =
+    typeof parsed?.totalAmount === 'number' && Number.isFinite(parsed.totalAmount) && parsed.totalAmount > 0
+      ? parsed.totalAmount
+      : null;
+  const totalAmount = rawTotal !== null ? rawTotal : itemsSum;
+
+  const rawMethod =
+    typeof parsed?.paymentMethod === 'string' && parsed.paymentMethod.trim()
+      ? parsed.paymentMethod.trim().toLowerCase().replace(/\s+/g, '_')
+      : null;
+  const paymentMethod =
+    rawMethod === 'gpay' || rawMethod === 'phonepe' || rawMethod === 'paytm'
+      ? 'upi'
+      : rawMethod;
+
+  const rawAmountPaid =
+    typeof parsed?.amountPaid === 'number' && Number.isFinite(parsed.amountPaid) && parsed.amountPaid > 0
+      ? parsed.amountPaid
+      : null;
+
+  return {
+    invoiceNumber: parsed?.invoiceNumber ?? null,
+    invoiceDate: parsed?.invoiceDate ?? null,
+    dueDate: parsed?.dueDate ?? null,
+    sellerName: parsed?.sellerName ?? null,
+    sellerGstin: parsed?.sellerGstin ?? null,
+    customerName: parsed?.customerName ?? null,
+    customerNameEnglish: parsed?.customerNameEnglish ?? null,
+    customerPhone: parsed?.customerPhone ?? null,
+    customerAddress: parsed?.customerAddress ?? null,
+    customerGstin: parsed?.customerGstin ?? null,
+    gstin: parsed?.gstin ?? parsed?.sellerGstin ?? parsed?.customerGstin ?? null,
+    items,
+    subtotal: typeof parsed?.subtotal === 'number' ? parsed.subtotal : null,
+    discount: typeof parsed?.discount === 'number' ? parsed.discount : null,
+    taxRate: typeof parsed?.taxRate === 'number' ? parsed.taxRate : null,
+    cgst: typeof parsed?.cgst === 'number' ? parsed.cgst : null,
+    sgst: typeof parsed?.sgst === 'number' ? parsed.sgst : null,
+    igst: typeof parsed?.igst === 'number' ? parsed.igst : null,
+    tax: typeof parsed?.tax === 'number' ? parsed.tax : null,
+    totalAmount,
+    amountPaid: rawAmountPaid,
+    outstandingBalance: rawAmountPaid !== null && totalAmount !== null ? Math.max(0, totalAmount - rawAmountPaid) : null,
+    paymentMethod,
+    transactionTypeSuggestion: parsed?.transactionTypeSuggestion ?? 'sale',
+    confidence: typeof parsed?.confidence === 'number' ? parsed.confidence : 0.9,
+    supplier: parsed?.sellerName ?? null,
+    billNumber: parsed?.invoiceNumber ?? null,
+    date: parsed?.invoiceDate ?? null,
+    notes: parsed?.notes ?? null,
   };
 }
 
@@ -727,10 +883,41 @@ function parseStructuredFromRealText(rawText: string, storeName: string): Struct
       continue;
     }
 
+    // Pattern D0 (Local Indian notebook slip format):
+    // Matches "5 kg Sugar 500rs", "10 kg flour 1000 rs", "1 pics Haldi 50rs", "5 kg Sugar" (missing price -> null)
+    const mLocalQtyFirst = line.match(
+      /^(\d+(?:\.\d+)?)[ \t]*(kgs?|kilos?|gms?|grams?|ltrs?|litres?|liters?|ml|l|pcs?|pics?|pis|pieces?|pkts?|packets?|bags?|dz|dozen|box|nos?)[ \t]+([A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F0-9\s\(\)\.\-\/]{1,40}?)(?:[ \t]+(?:[-:=]|—)?[ \t]*(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)[ \t]*(?:rs\.?|₹|\/-|rupees|inr)?)?$/i
+    );
+    if (mLocalQtyFirst) {
+      const qty = parseFloat(mLocalQtyFirst[1]);
+      const unit = normalizeUnitLabel(mLocalQtyFirst[2]);
+      const rawName = mLocalQtyFirst[3].replace(/[ \t]+(?:rs\.?|₹|\/-)$/i, '').trim();
+      const lineTotal = mLocalQtyFirst[4] ? parseFloat(mLocalQtyFirst[4].replace(/,/g, '')) : null;
+      if (qty > 0 && rawName) {
+        const name = /^[a-z]/.test(rawName) ? rawName.charAt(0).toUpperCase() + rawName.slice(1) : rawName;
+        items.push({
+          name,
+          quantity: qty,
+          unit,
+          unitPrice:
+            lineTotal !== null && Number.isFinite(lineTotal) && lineTotal > 0
+              ? Math.round((lineTotal / qty) * 100) / 100
+              : null,
+          discount: null,
+          taxRate: null,
+          cgst: null,
+          sgst: null,
+          igst: null,
+          total: lineTotal !== null && Number.isFinite(lineTotal) && lineTotal > 0 ? lineTotal : null,
+        });
+        continue;
+      }
+    }
+
     // Pattern D (Simple-first informal / photographed / handwritten receipt):
     // Matches "Tea Powder 120", "Sugar 2kg - Rs 90", "Milk: ₹68.00", "2 x Soap = 80"
     const simpleCross = line.match(
-      /^(?:\d+[\.\)][ \t]+)?(.+?)[ \t]*[x×][ \t]*(\d+(?:\.\d+)?)[ \t]*(?:=|[-:])?[ \t]*(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)$/i
+      /^(?:\d+[\.\)][ \t]+)?(.+?)[ \t]*[x×][ \t]*(\d+(?:\.\d+)?)[ \t]*(?:=|[-:])?[ \t]*(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)[ \t]*(?:rs\.?|₹|\/-)?$/i
     );
     if (simpleCross) {
       const qty = parseFloat(simpleCross[2]);
@@ -752,7 +939,7 @@ function parseStructuredFromRealText(rawText: string, storeName: string): Struct
     }
 
     const mSimplePrice = line.match(
-      /^(?:\d+[\.\)][ \t]+)?([A-Za-z][A-Za-z0-9\s\(\)\.\-\/&%]{1,50}?)[ \t]*(?:[-:=]|—)[ \t]*(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)$|^(?:\d+[\.\)][ \t]+)?([A-Za-z][A-Za-z0-9\s\(\)\.\-\/&%]{1,50}?)[ \t]+(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)$/i
+      /^(?:\d+[\.\)][ \t]+)?([A-Za-z][A-Za-z0-9\s\(\)\.\-\/&%]{1,50}?)[ \t]*(?:[-:=]|—)[ \t]*(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)[ \t]*(?:rs\.?|₹|\/-)?$|^(?:\d+[\.\)][ \t]+)?([A-Za-z][A-Za-z0-9\s\(\)\.\-\/&%]{1,50}?)[ \t]+(?:₹|rs\.?|inr)?[ \t]*([\d,]+(?:\.\d{1,2})?)[ \t]*(?:rs\.?|₹|\/-)?$/i
     );
     if (mSimplePrice) {
       const rawName = (mSimplePrice[1] || mSimplePrice[3] || '').trim();
@@ -1203,6 +1390,10 @@ export async function runDocumentExtractionPipeline(params: {
   const pageTexts: PageTextInfo[] = [];
   const previewPages: string[] = [];
 
+  const ai = getAiClient();
+  const isImageUpload = magic.kind === 'image';
+  const preparedOcrBuffers: Buffer[] = [];
+
   if (magic.kind === 'pdf') {
     const pdfRes = await extractFromPdfBuffer(primaryFile.buffer);
     pageCount = pdfRes.pageCount;
@@ -1226,7 +1417,8 @@ export async function runDocumentExtractionPipeline(params: {
     });
     previewPages.push(previewDataUrl);
   } else {
-    // Support single or multiple uploaded images
+    // Support single or multiple uploaded images — use fast compressed JPEG previews.
+    // Skip slow, noisy Tesseract when Gemini Vision AI is available; only run it on fallback.
     pageCount = files.length;
     for (let i = 0; i < files.length; i++) {
       const imgFile = files[i];
@@ -1234,119 +1426,138 @@ export async function runDocumentExtractionPipeline(params: {
       if (imgMagic.kind !== 'image') {
         throw new DocumentValidationError('All files in a multi-image upload must be valid images.', 400);
       }
-      const { ocrBuffer, previewDataUrl } = await preprocessImageForOcr(imgFile.buffer);
-      const ocrText = await runTesseractOcr(ocrBuffer);
-      pageTexts.push({
-        pageNumber: i + 1,
-        method: 'ocr',
-        text: ocrText,
-        previewDataUrl,
-      });
-      previewPages.push(previewDataUrl);
+      if (ai) {
+        const { previewDataUrl } = await prepareImagePreview(imgFile.buffer);
+        pageTexts.push({
+          pageNumber: i + 1,
+          method: 'ocr',
+          text: '',
+          previewDataUrl,
+        });
+        previewPages.push(previewDataUrl);
+        preparedOcrBuffers.push(imgFile.buffer);
+      } else {
+        const { ocrBuffer, previewDataUrl } = await preprocessImageForOcr(imgFile.buffer);
+        const ocrText = await runTesseractOcr(ocrBuffer);
+        pageTexts.push({
+          pageNumber: i + 1,
+          method: 'ocr',
+          text: ocrText,
+          previewDataUrl,
+        });
+        previewPages.push(previewDataUrl);
+      }
     }
   }
 
-  const rawText = pageTexts
+  let rawText = pageTexts
+    .filter((p) => p.text.trim().length > 0)
     .map((p) => `--- Page ${p.pageNumber} (${p.method}) ---\n${p.text}`)
     .join('\n\n')
     .trim();
 
   // Stage D: Structured AI Extraction via Gemini Interactions API
+  // Use fast gemini-3.5-flash-lite (minimal thinking) first (~1.5-2s on handwritten bills),
+  // falling back to gemini-helium (low thinking) only if needed.
   let structured: StructuredInvoiceData | null = null;
   let extractionSource = 'ocr-structured-parser';
-  const ai = getAiClient();
+  let lastAiError: string | null = null;
 
   if (ai) {
-    try {
-      const systemInstruction = `You are a precision Indian retail/kirana bill, receipt, and handwritten notebook extraction engine specializing in Hindi (Devanagari), Hinglish, and English.
-Convert the provided document text and visual page image(s) into structured JSON matching the schema.
+    const systemInstruction = `You are a precision Indian retail/kirana bill, receipt, and handwritten notebook extraction engine specializing in Hindi (Devanagari), Hinglish, and English.
+Convert the provided visual page image(s) (and any digital text) into structured JSON matching the schema.
 CRITICAL RULES:
 1. NEVER invent, guess, or fabricate missing fields. Return null whenever a field cannot be clearly read.
 2. Read handwritten Hindi (Devanagari), Hinglish, and English directly from the FULL-COLOR image even over lined/ruled notebook paper.
 3. Convert ALL Devanagari digits (०१२३४५६७८९) into standard Arabic digits (0-9).
 4. IGNORE camera/phone watermarks and photo timestamps (e.g., "REDMI Note 15 Pro 5G", "Shot on ...", "2026.09.16 13:17"). Do NOT put them in sellerName, customerName, items, or invoiceDate.
-5. Hindi/Hinglish glossary:
-   - Status words (put in notes or paymentMethod, never invent amountPaid): उधार/बाकी/लेना = due/credit; जमा/नगद/नकद/पेड/मिला = paid/cash; यूपीआई/GPay/PhonePe/Paytm = upi.
-   - Units: किलो/कि.ग्रा./kg, ग्राम/gm, पैकेट/pkt, बोरी/bag, लीटर/L, दर्जन/dz, पीस/pc.
-6. Few-shot examples:
-   - "सुरेश ५ किलो चीनी उधार" -> customerName: "सुरेश", customerNameEnglish: "Suresh", items: [{ name: "चीनी (Sugar)", quantity: 5, unit: "kg", unitPrice: null, total: null }], totalAmount: null, paymentMethod: "credit", notes: "उधार (Udhaar)"
-   - "रमेश आटा 300 तेल 150 जमा" -> customerName: "रमेश", customerNameEnglish: "Ramesh", items: [{ name: "आटा (Atta)", quantity: null, unit: null, unitPrice: null, total: 300 }, { name: "तेल (Oil)", quantity: null, unit: null, unitPrice: null, total: 150 }], totalAmount: 450, paymentMethod: "cash", notes: "जमा (Paid)"
-   - "Suresh 5kg Sugar / Paid UPI" -> customerName: "Suresh", customerNameEnglish: null, items: [{ name: "Sugar", quantity: 5, unit: "kg", unitPrice: null, total: null }], totalAmount: null, paymentMethod: "upi", notes: "Paid UPI"
-   - "विकास २ पैकेट दूध ६० नकद" -> customerName: "विकास", customerNameEnglish: "Vikas", items: [{ name: "दूध (Milk)", quantity: 2, unit: "pkt", unitPrice: 30, total: 60 }], totalAmount: 60, paymentMethod: "cash", notes: "नकद (Cash)"
-7. Leave unitPrice and total as null if no price is written (NEVER output 0 when missing).
-8. Leave invoiceNumber, gstin, taxes, discounts, and invoiceDate as null unless explicitly written. Convert explicit dates to YYYY-MM-DD.
-9. For transactionTypeSuggestion: return "sale" for customer slips or when "${storeName}" is the seller/issuer, "purchase" when buying inventory from a vendor/wholesaler, or "expense" for utility/rent receipts.`;
+5. Local handwritten bill patterns (VERY COMMON):
+   - Customer name written alone at the top (e.g. "Suresh" or "सुरेश").
+   - Lines formatted as "<qty> <unit> <item> <price>rs" (e.g. "5 kg Sugar 500rs", "10 kg flour 1000rs", "1 pics Haldi 50rs").
+   - Normalize misspellings of units: "pics"/"pis"/"pcs"/"no" -> "pc", "kilo"/"kgs" -> "kg", "gms"/"g" -> "gm", "ltr"/"litre" -> "L", "pkt"/"packet" -> "pkt", "bori" -> "bag".
+   - If the price is written right before/after "rs", "₹", or "/-" (e.g. "500rs", "1000rs"), parse the number as that line's total (e.g. 500, 1000) and compute unitPrice = total / quantity when quantity > 0.
+   - If no total line is written on the slip, set totalAmount to the sum of the line item totals.
+   - Leave unitPrice and total as null if NO price is written for that item (NEVER output 0 when missing).
+6. Hindi/Hinglish status words (put in notes or paymentMethod, never invent amountPaid):
+   - उधार/बाकी/लेना = due/credit; जमा/नगद/नकद/पेड/मिला = paid/cash; यूपीआई/GPay/PhonePe/Paytm = upi.
+   - If neither paid nor due is written, leave paymentMethod and amountPaid as null.
+7. Leave invoiceNumber, gstin, taxes, discounts, and invoiceDate as null unless explicitly written. Convert explicit dates to YYYY-MM-DD.
+8. For transactionTypeSuggestion: return "sale" for customer slips or when "${storeName}" is the seller/issuer, "purchase" when buying inventory from a vendor/wholesaler, or "expense" for utility/rent receipts.`;
 
-      const inputBlocks: any[] = [
-        {
-          type: 'text',
-          text: `Store context: "${storeName}".\n\nExtracted Document Text (${pageCount} page(s), format=${documentFormat}):\n${rawText || '(No text extracted via OCR)'}`,
-        },
-      ];
-
-      // Attach first 2 page images for visual cross-verification on scanned/photo/handwritten bills
-      for (const pUrl of previewPages.slice(0, 2)) {
-        const match = pUrl.match(/^data:(image\/[a-zA-Z+]+);base64,(.+)$/);
-        if (match && match[1] !== 'image/svg+xml') {
-          inputBlocks.push({
-            type: 'image',
-            mime_type: match[1],
-            data: match[2],
-          });
-        }
+    const inputBlocks: any[] = [];
+    for (const pUrl of previewPages.slice(0, 3)) {
+      const match = pUrl.match(/^data:(image\/[a-zA-Z+]+);base64,(.+)$/);
+      if (match && match[1] !== 'image/svg+xml') {
+        inputBlocks.push({
+          type: 'image',
+          mime_type: match[1],
+          data: match[2],
+        });
       }
-
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: systemInstruction,
-        input: inputBlocks,
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: INVOICE_EXTRACTION_SCHEMA as any,
-        },
-      });
-
-      const outText = interaction.output_text?.trim();
-      if (outText) {
-        const parsed = JSON.parse(outText);
-        structured = {
-          invoiceNumber: parsed.invoiceNumber ?? null,
-          invoiceDate: parsed.invoiceDate ?? null,
-          dueDate: parsed.dueDate ?? null,
-          sellerName: parsed.sellerName ?? null,
-          sellerGstin: parsed.sellerGstin ?? null,
-          customerName: parsed.customerName ?? null,
-          customerNameEnglish: parsed.customerNameEnglish ?? null,
-          customerPhone: parsed.customerPhone ?? null,
-          customerAddress: parsed.customerAddress ?? null,
-          customerGstin: parsed.customerGstin ?? null,
-          gstin: parsed.gstin ?? parsed.sellerGstin ?? parsed.customerGstin ?? null,
-          items: Array.isArray(parsed.items) ? parsed.items : [],
-          subtotal: parsed.subtotal ?? null,
-          discount: parsed.discount ?? null,
-          taxRate: parsed.taxRate ?? null,
-          cgst: parsed.cgst ?? null,
-          sgst: parsed.sgst ?? null,
-          igst: parsed.igst ?? null,
-          tax: parsed.tax ?? null,
-          totalAmount: parsed.totalAmount ?? null,
-          amountPaid: parsed.amountPaid ?? null,
-          outstandingBalance: parsed.outstandingBalance ?? null,
-          paymentMethod: parsed.paymentMethod ?? null,
-          transactionTypeSuggestion: parsed.transactionTypeSuggestion ?? null,
-          confidence: typeof parsed.confidence === 'number' ? parsed.confidence : 0.85,
-          supplier: parsed.sellerName ?? null,
-          billNumber: parsed.invoiceNumber ?? null,
-          date: parsed.invoiceDate ?? null,
-          notes: parsed.notes ?? null,
-        };
-        extractionSource = 'gemini-helium';
-      }
-    } catch (geminiErr: any) {
-      console.warn('Gemini Interactions extraction error, falling back to real-text parser:', geminiErr?.message);
     }
+    inputBlocks.push({
+      type: 'text',
+      text: rawText
+        ? `Store context: "${storeName}".\n\nExtracted Document Text (${pageCount} page(s), format=${documentFormat}):\n${rawText}`
+        : `Store context: "${storeName}". Read the handwritten bill/slip directly from the attached image(s) (${pageCount} page(s)).`,
+    });
+
+    const attempts: Array<{ model: string; thinkingLevel: 'minimal' | 'low' }> = [
+      { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal' },
+      { model: 'gemini-helium', thinkingLevel: 'low' },
+    ];
+
+    for (const attempt of attempts) {
+      try {
+        const interaction = await ai.interactions.create({
+          model: attempt.model,
+          system_instruction: systemInstruction,
+          input: inputBlocks,
+          store: false,
+          generation_config: { thinking_level: attempt.thinkingLevel },
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: INVOICE_EXTRACTION_SCHEMA as any,
+          },
+        });
+
+        const outText = interaction.output_text?.trim();
+        if (outText) {
+          const parsed = JSON.parse(outText);
+          structured = normalizeExtractedData(parsed);
+          extractionSource = attempt.model;
+          if (!rawText) {
+            rawText = formatReadableExtractionText(structured);
+            if (pageTexts[0]) {
+              pageTexts[0].text = rawText;
+            }
+          }
+          break;
+        }
+      } catch (geminiErr: any) {
+        lastAiError = String(geminiErr?.message || geminiErr || 'AI request failed');
+        console.warn(`Gemini extraction (${attempt.model}) failed:`, lastAiError);
+      }
+    }
+  }
+
+  // Only run offline Tesseract fallback if AI failed on an image upload where we skipped OCR
+  if (!structured && isImageUpload && preparedOcrBuffers.length > 0) {
+    for (let i = 0; i < preparedOcrBuffers.length; i++) {
+      try {
+        const { ocrBuffer } = await preprocessImageForOcr(preparedOcrBuffers[i]);
+        const ocrText = await runTesseractOcr(ocrBuffer);
+        if (pageTexts[i]) pageTexts[i].text = ocrText;
+      } catch {
+        // non-fatal fallback OCR error
+      }
+    }
+    rawText = pageTexts
+      .filter((p) => p.text.trim().length > 0)
+      .map((p) => `--- Page ${p.pageNumber} (${p.method}) ---\n${p.text}`)
+      .join('\n\n')
+      .trim();
   }
 
   if (!structured) {
@@ -1358,7 +1569,7 @@ CRITICAL RULES:
     rawText,
     structured
   );
-  const aiConfigured = Boolean(process.env.GEMINI_API_KEY);
+  const aiConfigured = Boolean((process.env.GEMINI_API_KEY || '').trim());
   const warnings = buildValidationWarnings(structured, rawText, recommendedWorkflow, documentQuality);
   if (!aiConfigured && documentFormat === 'image' && (structured.items.length === 0 || structured.confidence < 0.4)) {
     warnings.unshift({
@@ -1366,6 +1577,12 @@ CRITICAL RULES:
       severity: 'warning',
       message:
         'Handwriting reading requires GEMINI_API_KEY in Settings > Secrets. Offline OCR cannot reliably read handwritten slips over lined paper — enter items and price below while viewing the photo.',
+    });
+  } else if (aiConfigured && lastAiError && extractionSource === 'ocr-structured-parser') {
+    warnings.unshift({
+      code: 'AI_EXTRACTION_FAILED',
+      severity: 'error',
+      message: `Handwriting AI hit an error (${lastAiError.slice(0, 160)}). You can retry scanning or enter items manually while viewing the photo.`,
     });
   }
   const duplicateWarning = checkDuplicateInvoice(
