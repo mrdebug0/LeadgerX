@@ -290,6 +290,25 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       {/* MAIN CONTENT WORKSPACE */}
       {/* ------------------------------------------------------------- */}
       <main className="grow p-3 sm:p-5 lg:p-6 pb-24 md:pb-6 overflow-y-auto">
+        {store?.isDemo && (
+          <div className="max-w-6xl mx-auto mb-4 px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="flex items-center gap-2 font-medium">
+              <span className="font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-200/80 text-amber-900 text-[10px]">
+                Demo Workspace
+              </span>
+              <span>
+                You are exploring sample ledger data for <strong>{store.name}</strong>. Sign up to create your private store database.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="text-xs font-bold text-amber-900 hover:text-amber-700 underline shrink-0 cursor-pointer text-left sm:text-right"
+            >
+              Exit Demo & Create Account →
+            </button>
+          </div>
+        )}
         {children}
       </main>
 

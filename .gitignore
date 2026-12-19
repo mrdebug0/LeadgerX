@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+leadgerx.sqlite*
+uploads/
+leadgerx_db.json

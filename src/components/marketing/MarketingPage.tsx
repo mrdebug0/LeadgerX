@@ -214,7 +214,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
                   <span className="ml-2 text-xs font-mono text-slate-400">app.leadgerx.com/dashboard</span>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-400 font-medium">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  <StoreIcon className="w-3.5 h-3.5 text-emerald-400" />
                   Sharma Kirana & General
                 </div>
               </div>
@@ -535,7 +535,7 @@ export const MarketingPage: React.FC<MarketingPageProps> = ({
                   <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2.5 py-1 rounded-md">Mic Ready</span>
                 </div>
                 <div className="p-4 bg-white rounded-xl border border-slate-200 flex items-center gap-4">
-                  <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 animate-pulse">
+                  <div className="w-12 h-12 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
                     <Mic className="w-6 h-6" />
                   </div>
                   <div>

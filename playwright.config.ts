@@ -10,7 +10,6 @@ export default defineConfig({
     baseURL: 'http://localhost:3000',
     trace: 'on-first-retry',
     launchOptions: {
-      executablePath: '/root/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',
       args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage'],
     },
   },

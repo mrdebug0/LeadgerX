@@ -3,27 +3,18 @@ import {
   Camera,
   Upload,
   Sparkles,
-  CheckCircle2,
   AlertTriangle,
-  RotateCcw,
-  Edit2,
-  Trash2,
-  Plus,
   FileText,
-  UserCheck,
-  Video,
-  X,
-  UserPlus,
-  Search,
-  Check,
-  ArrowRight,
-  Receipt,
+  FileCheck2,
+  ScanLine,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
-import { Customer, BillExtractionResult, TransactionType } from '../../types';
+import { Customer, ExtractionPipelineOutput } from '../../types';
 import { api } from '../../api/client';
 import { AddEntryDraftData } from './AddEntryModal';
+import { DocumentReviewWorkspace } from './DocumentReviewWorkspace';
 
 interface BillScanModalProps {
   isOpen: boolean;
@@ -33,9 +24,10 @@ interface BillScanModalProps {
   initialMode?: 'camera' | 'upload';
   preselectedCustomerId?: string;
   onFallbackToManual?: (partialData?: AddEntryDraftData) => void;
+  onCustomerCreated?: () => void;
 }
 
-type ScanStep = 'capture' | 'camera_live' | 'image_preview' | 'processing' | 'review' | 'error';
+type ScanStep = 'capture' | 'camera_live' | 'files_preview' | 'processing' | 'review' | 'error';
 
 export const BillScanModal: React.FC<BillScanModalProps> = ({
   isOpen,
@@ -45,39 +37,39 @@ export const BillScanModal: React.FC<BillScanModalProps> = ({
   initialMode = 'camera',
   preselectedCustomerId,
   onFallbackToManual,
+  onCustomerCreated,
 }) => {
   const [step, setStep] = useState<ScanStep>('capture');
-  const [previewImage, setPreviewImage] = useState<string | null>(null);
-  const [extractedData, setExtractedData] = useState<BillExtractionResult | null>(null);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>(preselectedCustomerId || '');
-  const [entryType, setEntryType] = useState<TransactionType>('purchase');
-  const [paymentChoice, setPaymentChoice] = useState<'full' | 'udhaar'>('full');
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [extractionResult, setExtractionResult] = useState<ExtractionPipelineOutput | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
   const [processingStage, setProcessingStage] = useState(1);
 
-  // Video and stream refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // SVG Mock Bill for instant one-click testing
-  const sampleBillData = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="400" height="500" viewBox="0 0 400 500" fill="%23FFFFFF"><rect width="400" height="500" fill="%23F8FAFC"/><text x="200" y="50" font-family="sans-serif" font-size="16" font-weight="bold" text-anchor="middle" fill="%230F172A">GUPTA WHOLESALE TRADERS</text><text x="200" y="70" font-family="sans-serif" font-size="11" text-anchor="middle" fill="%2364748B">Main Wholesale Mandi, Delhi · GSTIN: 07AAAP1004P1Z5</text><line x1="30" y1="90" x2="370" y2="90" stroke="%23CBD5E1" stroke-dasharray="4"/><text x="30" y="115" font-family="sans-serif" font-size="12" fill="%23334155">Bill No: #INV-4471</text><text x="370" y="115" font-family="sans-serif" font-size="12" text-anchor="end" fill="%23334155">Date: 14-Nov-2025</text><line x1="30" y1="130" x2="370" y2="130" stroke="%23CBD5E1"/><text x="30" y="160" font-family="sans-serif" font-size="12" font-weight="bold" fill="%230F172A">Basmati Rice Special (5kg) x2</text><text x="370" y="160" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="end" fill="%230F172A">960.00</text><text x="30" y="195" font-family="sans-serif" font-size="12" font-weight="bold" fill="%230F172A">Toor Dal Premium (1kg) x3</text><text x="370" y="195" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="end" fill="%230F172A">480.00</text><text x="30" y="230" font-family="sans-serif" font-size="12" font-weight="bold" fill="%230F172A">Fortune Sunlite Oil (1L) x4</text><text x="370" y="230" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="end" fill="%230F172A">580.00</text><text x="30" y="265" font-family="sans-serif" font-size="12" font-weight="bold" fill="%230F172A">Tata Salt (1kg) x5</text><text x="370" y="265" font-family="sans-serif" font-size="12" font-weight="bold" text-anchor="end" fill="%230F172A">150.00</text><line x1="30" y1="290" x2="370" y2="290" stroke="%230F172A" stroke-width="2"/><text x="30" y="325" font-family="sans-serif" font-size="16" font-weight="bold" fill="%230F172A">TOTAL AMOUNT</text><text x="370" y="325" font-family="sans-serif" font-size="18" font-weight="bold" text-anchor="end" fill="%232563EB">INR 2,170.00</text><text x="200" y="440" font-family="sans-serif" font-size="11" text-anchor="middle" fill="%2394A3B8">Thank you for your business!</text></svg>`;
-
   useEffect(() => {
     if (isOpen) {
       setStep('capture');
-      setPreviewImage(null);
-      setExtractedData(null);
+      setSelectedFiles([]);
+      setPreviewUrl(null);
+      setExtractionResult(null);
       setErrorMessage(null);
-      setSelectedCustomerId(preselectedCustomerId || '');
-      setEntryType('purchase');
-      setPaymentChoice('full');
       setProcessingStage(1);
     } else {
       stopCameraStream();
     }
-  }, [isOpen, preselectedCustomerId]);
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl && previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    };
+  }, [previewUrl]);
 
   const stopCameraStream = () => {
     if (streamRef.current) {
@@ -103,172 +95,82 @@ export const BillScanModal: React.FC<BillScanModalProps> = ({
           videoRef.current.srcObject = stream;
         }
       }, 50);
-    } catch (err: any) {
-      console.warn('Webcam stream unavailable, falling back to file capture:', err?.message);
+    } catch {
       fileInputRef.current?.click();
     }
   };
 
   const captureCameraSnapshot = () => {
     if (!videoRef.current) return;
-    try {
-      const video = videoRef.current;
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 1024;
+    canvas.height = video.videoHeight || 768;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const captured = new File([blob], `camera_bill_${Date.now()}.jpg`, { type: 'image/jpeg' });
         stopCameraStream();
-        setPreviewImage(dataUrl);
-        setStep('image_preview');
-      }
-    } catch (e) {
-      console.error('Snapshot failed:', e);
-    }
+        setSelectedFiles([captured]);
+        setPreviewUrl(URL.createObjectURL(blob));
+        setStep('files_preview');
+      },
+      'image/jpeg',
+      0.92
+    );
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const b64 = reader.result as string;
-      setPreviewImage(b64);
-      setStep('image_preview');
-    };
-    reader.readAsDataURL(file);
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const arr = Array.from(fileList);
+    setSelectedFiles(arr);
+    if (arr[0].type.startsWith('image/')) {
+      setPreviewUrl(URL.createObjectURL(arr[0]));
+    } else {
+      setPreviewUrl(null);
+    }
+    setStep('files_preview');
+    // Reset input so re-selecting same file works
+    e.target.value = '';
   };
 
-  const handleUseSampleBill = () => {
-    setPreviewImage(sampleBillData);
-    startOcrProcess(sampleBillData, 'image/svg+xml');
-  };
-
-  // Linear guided OCR process with clear step-by-step stages
-  const startOcrProcess = async (base64Img: string, mime: string) => {
+  const runExtraction = async (params: {
+    files?: File[];
+    sampleType?: 'digital_pdf' | 'scanned_pdf' | 'image' | 'handwritten';
+  }) => {
     setStep('processing');
     setErrorMessage(null);
     setProcessingStage(1);
 
-    const timer1 = setTimeout(() => setProcessingStage(2), 400);
-    const timer2 = setTimeout(() => setProcessingStage(3), 1000);
-    const timer3 = setTimeout(() => setProcessingStage(4), 1800);
+    const t1 = setTimeout(() => setProcessingStage(2), 350);
+    const t2 = setTimeout(() => setProcessingStage(3), 900);
+    const t3 = setTimeout(() => setProcessingStage(4), 1600);
 
     try {
-      const response = await api.scanBill(base64Img, mime);
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
+      const response = await api.extractDocuments({
+        ...params,
+        preselectedCustomerId,
+      });
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
 
-      if (response && response.data) {
-        setExtractedData(response.data);
+      if (response?.extraction) {
+        setExtractionResult(response.extraction);
         setStep('review');
       } else {
-        throw new Error('Could not parse bill data');
+        throw new Error('Document extraction returned empty data.');
       }
     } catch (err: any) {
-      clearTimeout(timer1);
-      clearTimeout(timer2);
-      clearTimeout(timer3);
-      setErrorMessage("Couldn't read this bill automatically.");
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+      setErrorMessage(err?.message || 'Unable to extract data from this document.');
       setStep('error');
-    }
-  };
-
-  const handleItemFieldChange = (index: number, field: string, val: any) => {
-    if (!extractedData) return;
-    const items = [...extractedData.items];
-    const current = items[index];
-
-    if (field === 'quantity') {
-      const q = Math.max(1, Number(val) || 1);
-      items[index] = { ...current, quantity: q, total: q * current.unitPrice };
-    } else if (field === 'unitPrice') {
-      const p = Math.max(0, Number(val) || 0);
-      items[index] = { ...current, unitPrice: p, total: current.quantity * p };
-    } else if (field === 'name') {
-      items[index] = { ...current, name: val };
-    }
-
-    const newSubtotal = items.reduce((sum, it) => sum + (it.total || 0), 0);
-    const newTotal = newSubtotal + (extractedData.tax || 0);
-
-    setExtractedData({
-      ...extractedData,
-      items,
-      subtotal: newSubtotal,
-      totalAmount: newTotal,
-    });
-  };
-
-  const handleRemoveItem = (index: number) => {
-    if (!extractedData || extractedData.items.length <= 1) return;
-    const items = extractedData.items.filter((_, i) => i !== index);
-    const newSubtotal = items.reduce((sum, it) => sum + (it.total || 0), 0);
-    const newTotal = newSubtotal + (extractedData.tax || 0);
-    setExtractedData({
-      ...extractedData,
-      items,
-      subtotal: newSubtotal,
-      totalAmount: newTotal,
-    });
-  };
-
-  const handleAddBlankItem = () => {
-    if (!extractedData) return;
-    const items = [...extractedData.items, { name: '', quantity: 1, unitPrice: 0, total: 0 }];
-    setExtractedData({
-      ...extractedData,
-      items,
-    });
-  };
-
-  const handleSaveVerifiedBill = async () => {
-    if (!extractedData) return;
-    setIsSaving(true);
-    setErrorMessage(null);
-
-    try {
-      const activeCustomerId = selectedCustomerId || preselectedCustomerId || undefined;
-      const selectedCust = customers.find((c) => c.id === activeCustomerId);
-      const customerName = selectedCust
-        ? selectedCust.name
-        : extractedData.supplier || 'Vendor Wholesale';
-
-      const totalAmt = extractedData.totalAmount || 0;
-      const isUdhaar = paymentChoice === 'udhaar';
-      const paidAmt = isUdhaar ? 0 : totalAmt;
-      const udhaarAmt = isUdhaar ? totalAmt : 0;
-
-      await api.createTransaction({
-        customerId: activeCustomerId,
-        customerName: customerName,
-        type: entryType,
-        items: extractedData.items.map((it, idx) => ({
-          id: `extracted_${idx}`,
-          name: it.name,
-          quantity: it.quantity,
-          unitPrice: it.unitPrice,
-          total: it.total,
-        })),
-        totalAmount: totalAmt,
-        paidAmount: paidAmt,
-        udhaarAmount: udhaarAmt,
-        paymentMode: isUdhaar ? 'credit' : 'bank_transfer',
-        billNumber: extractedData.billNumber || `BILL-${Math.floor(1000 + Math.random() * 9000)}`,
-        notes: `AI Bill Scan from ${extractedData.supplier || 'Vendor'}`,
-        date: extractedData.date ? new Date(extractedData.date).toISOString() : new Date().toISOString(),
-      });
-
-      onSuccess(activeCustomerId);
-      onClose();
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Unable to save bill transaction');
-    } finally {
-      setIsSaving(false);
     }
   };
 
@@ -276,27 +178,40 @@ export const BillScanModal: React.FC<BillScanModalProps> = ({
     stopCameraStream();
     onClose();
     if (onFallbackToManual) {
-      const activeCustomerId = selectedCustomerId || preselectedCustomerId;
-      const partialDraft: AddEntryDraftData = {
-        customerId: activeCustomerId,
-        type: entryType,
-        items: extractedData?.items.map((it) => ({
-          name: it.name,
-          quantity: it.quantity,
-          unitPrice: it.unitPrice,
-          total: it.total,
-        })),
-        totalAmount: extractedData?.totalAmount,
-        notes: extractedData ? `Bill from ${extractedData.supplier || 'supplier'}` : 'Scanned bill entry',
-        billNumber: extractedData?.billNumber,
-      };
-      onFallbackToManual(partialDraft);
+      onFallbackToManual({
+        customerId: preselectedCustomerId,
+        type: 'purchase',
+        notes: 'Manual bill entry fallback',
+      });
     }
   };
 
-  const activeCustomer = customers.find(
-    (c) => c.id === (selectedCustomerId || preselectedCustomerId)
-  );
+  const activeCustomer = customers.find((c) => c.id === preselectedCustomerId);
+
+  // Full-screen side-by-side workspace once extraction completes
+  if (isOpen && step === 'review' && extractionResult) {
+    return (
+      <DocumentReviewWorkspace
+        extraction={extractionResult}
+        customers={customers}
+        preselectedCustomerId={preselectedCustomerId}
+        onCancel={() => {
+          setExtractionResult(null);
+          onClose();
+        }}
+        onRetry={() => {
+          setExtractionResult(null);
+          setStep('capture');
+        }}
+        onSuccess={(cId) => {
+          setExtractionResult(null);
+          onSuccess(cId);
+          onClose();
+        }}
+        onCustomerCreated={onCustomerCreated}
+      />
+    );
+  }
 
   return (
     <Modal
@@ -305,105 +220,144 @@ export const BillScanModal: React.FC<BillScanModalProps> = ({
         stopCameraStream();
         onClose();
       }}
-      title="Scan / Upload Bill (AI OCR)"
-      subtitle="Extract supplier items, prices, and totals from invoices in seconds"
+      title="Scan or Upload Document (PDF & OCR)"
+      subtitle="Upload bill photos, handwritten receipts, or PDFs — opens Simple Scan Entry or Advanced Invoice"
       maxWidth="lg"
     >
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
-        capture="environment"
+        accept="application/pdf,image/jpeg,image/png,image/webp"
+        multiple
         onChange={handleFileChange}
         className="hidden"
       />
 
-      {/* Progress Path Indicator */}
+      {/* Progress Bar */}
       <div className="flex items-center justify-between pb-3 mb-4 border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-        <span className={step === 'capture' || step === 'camera_live' || step === 'image_preview' ? 'text-blue-600 font-extrabold' : ''}>
-          1. Capture Bill
+        <span className={step === 'capture' || step === 'camera_live' || step === 'files_preview' ? 'text-blue-600' : ''}>
+          1. Select Bill / Photo
         </span>
         <span>→</span>
-        <span className={step === 'processing' ? 'text-blue-600 font-extrabold' : ''}>
-          2. OCR Processing
+        <span className={step === 'processing' ? 'text-blue-600' : ''}>
+          2. Smart Extraction
         </span>
         <span>→</span>
-        <span className={step === 'review' ? 'text-blue-600 font-extrabold' : ''}>
-          3. Review & Save
-        </span>
+        <span>3. Simple or Advanced Review</span>
       </div>
 
-      {/* Context Banner: Customer Context preserved */}
       {activeCustomer && (
-        <div className="p-2.5 mb-4 bg-blue-50/80 border border-blue-200/80 rounded-xl flex items-center justify-between text-xs text-blue-900 font-medium">
+        <div className="p-2.5 mb-4 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-between text-xs text-blue-900 font-medium">
           <span>
-            Recording bill for: <strong className="font-bold">{activeCustomer.name}</strong>
+            Target Party: <strong className="font-bold">{activeCustomer.name}</strong>
           </span>
-          <span className="text-[11px] text-blue-700">({activeCustomer.phone})</span>
+          <span className="text-[11px] text-blue-700">{activeCustomer.phone}</span>
         </div>
       )}
 
-      {/* ------------------------------------------------------------- */}
-      {/* 1. STEP: CAPTURE / UPLOAD */}
-      {/* ------------------------------------------------------------- */}
+      {/* 1. CAPTURE / UPLOAD */}
       {step === 'capture' && (
-        <div className="space-y-6 pt-1">
+        <div className="space-y-5 pt-1">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <button
               type="button"
               onClick={startCamera}
-              className="p-6 rounded-3xl bg-blue-600 hover:bg-blue-700 text-white shadow-md shadow-blue-500/20 border border-blue-500 text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-3 group active:scale-95"
+              className={`p-5 rounded-2xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-3 active:scale-95 ${
+                initialMode === 'camera'
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-600'
+                  : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-200'
+              }`}
             >
-              <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center text-white">
-                <Camera className="w-6 h-6" />
+              <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${initialMode === 'camera' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-600'}`}>
+                <Camera className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-base font-bold">Open Camera</p>
-                <p className="text-xs text-blue-100 mt-0.5">Take photo of paper receipt</p>
+                <p className="text-sm font-bold">Capture Receipt Photo</p>
+                <p className={`text-xs mt-0.5 ${initialMode === 'camera' ? 'text-blue-100' : 'text-slate-500'}`}>
+                  Use device camera
+                </p>
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="p-6 rounded-3xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-200/90 shadow-2xs text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-3 group active:scale-95"
+              className={`p-5 rounded-2xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-3 active:scale-95 ${
+                initialMode === 'upload'
+                  ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-600'
+                  : 'bg-white hover:bg-slate-50 text-slate-900 border-slate-200'
+              }`}
             >
-              <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center">
-                <Upload className="w-6 h-6" />
+              <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${initialMode === 'upload' ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-700'}`}>
+                <Upload className="w-5 h-5" />
               </div>
               <div>
-                <p className="text-base font-bold">Upload Bill</p>
-                <p className="text-xs text-slate-500 mt-0.5">Select image or invoice PDF</p>
+                <p className="text-sm font-bold">Upload PDF or Images</p>
+                <p className={`text-xs mt-0.5 ${initialMode === 'upload' ? 'text-blue-100' : 'text-slate-500'}`}>
+                  Digital PDF, Scanned PDF, JPG, PNG, WEBP
+                </p>
               </div>
             </button>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 text-center">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={handleUseSampleBill}
-              icon={<FileText className="w-4 h-4" />}
-            >
-              Use Sample Wholesale Bill
-            </Button>
+          {/* Showcase Sample Documents */}
+          <div className="pt-3 border-t border-slate-100 space-y-2.5">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 text-center">
+              Or Test Instant Showcase Documents
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => runExtraction({ sampleType: 'digital_pdf' })}
+                icon={<FileCheck2 className="w-3.5 h-3.5 text-blue-600" />}
+              >
+                Sample Digital PDF
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => runExtraction({ sampleType: 'scanned_pdf' })}
+                icon={<ScanLine className="w-3.5 h-3.5 text-indigo-600" />}
+              >
+                Sample Scanned PDF
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => runExtraction({ sampleType: 'image' })}
+                icon={<ImageIcon className="w-3.5 h-3.5 text-emerald-600" />}
+              >
+                Sample Receipt PNG
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => runExtraction({ sampleType: 'handwritten' })}
+                icon={<FileText className="w-3.5 h-3.5 text-amber-600" />}
+              >
+                Sample Handwritten Slip
+              </Button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* CAMERA LIVE VIEWFINDER */}
+      {/* LIVE CAMERA */}
       {step === 'camera_live' && (
         <div className="space-y-4">
           <div className="relative w-full aspect-4/3 max-h-[360px] bg-black rounded-2xl overflow-hidden flex items-center justify-center">
             <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
             <div className="absolute inset-5 border-2 border-dashed border-white/70 rounded-2xl pointer-events-none flex flex-col justify-between p-3">
-              <p className="text-[11px] text-white font-bold bg-black/60 px-3 py-1 rounded-full text-center mx-auto backdrop-blur-sm">
-                Center bill within the framing box
+              <p className="text-[11px] text-white font-bold bg-black/60 px-3 py-1 rounded-md text-center mx-auto">
+                Center receipt within frame
               </p>
             </div>
           </div>
-
           <div className="flex items-center justify-between pt-1">
             <Button
               type="button"
@@ -422,235 +376,86 @@ export const BillScanModal: React.FC<BillScanModalProps> = ({
         </div>
       )}
 
-      {/* CAPTURED IMAGE PREVIEW */}
-      {step === 'image_preview' && previewImage && (
+      {/* SELECTED FILES PREVIEW */}
+      {step === 'files_preview' && selectedFiles.length > 0 && (
         <div className="space-y-4">
-          <div className="relative max-h-72 w-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center">
-            <img src={previewImage} alt="Bill Preview" className="max-h-72 w-auto object-contain" />
-          </div>
+          {previewUrl ? (
+            <div className="max-h-64 w-full rounded-xl overflow-hidden border border-slate-200 bg-slate-100 flex items-center justify-center">
+              <img src={previewUrl} alt="Document preview" className="max-h-64 w-auto object-contain" />
+            </div>
+          ) : (
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+              {selectedFiles.map((f, idx) => (
+                <div key={idx} className="flex items-center justify-between text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-slate-800">
+                    <FileText className="w-4 h-4 text-blue-600" />
+                    <span>{f.name}</span>
+                  </div>
+                  <span className="font-mono text-slate-500">
+                    {(f.size / 1024).toFixed(1)} KB
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
 
-          <div className="flex items-center justify-between pt-1 border-t border-slate-100">
+          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
             <Button
               type="button"
               variant="secondary"
               onClick={() => {
-                setPreviewImage(null);
+                setSelectedFiles([]);
+                setPreviewUrl(null);
                 setStep('capture');
               }}
             >
-              Retake Photo
+              Choose Different File
             </Button>
             <Button
               type="button"
-              onClick={() => startOcrProcess(previewImage, 'image/jpeg')}
+              onClick={() => runExtraction({ files: selectedFiles })}
               icon={<Sparkles className="w-4 h-4" />}
             >
-              Process with AI OCR
+              Extract & Review ({selectedFiles.length} file{selectedFiles.length > 1 ? 's' : ''})
             </Button>
           </div>
         </div>
       )}
 
-      {/* ------------------------------------------------------------- */}
-      {/* 2. STEP: PROCESSING STATE (SPECIFIC CHECKLIST, NO GENERIC SPINNER) */}
-      {/* ------------------------------------------------------------- */}
+      {/* PROCESSING */}
       {step === 'processing' && (
         <div className="py-6 text-center space-y-5">
-          <div className="relative w-36 h-48 mx-auto rounded-2xl overflow-hidden border border-slate-200 bg-white shadow-md">
-            {previewImage && (
-              <img src={previewImage} alt="Scanning" className="w-full h-full object-cover opacity-80" />
-            )}
-            <div className="absolute inset-x-0 h-1.5 bg-gradient-to-r from-blue-500 via-indigo-600 to-blue-500 animate-[scan_2s_ease-in-out_infinite]" />
-          </div>
-
           <div>
             <h4 className="text-base font-bold text-slate-900">
-              Extracting Bill Details with AI
+              Processing Document Pipeline
             </h4>
             <p className="text-xs text-slate-500 mt-0.5">
-              Analyzing items, quantities, and authoritative totals
+              Running PDF text extraction, OCR preprocessing, and schema validation
             </p>
           </div>
 
-          {/* Specific processing stage indicators */}
-          <div className="max-w-xs mx-auto space-y-2 text-left bg-slate-50 p-3.5 rounded-2xl border border-slate-200 text-xs font-semibold">
-            <div className={`flex items-center gap-2.5 ${processingStage >= 1 ? 'text-blue-600' : 'text-slate-400'}`}>
-              <span className={`w-2 h-2 rounded-full ${processingStage >= 1 ? 'bg-blue-600 animate-pulse' : 'bg-slate-300'}`} />
-              <span>1. Scanning document layout & vendor</span>
+          <div className="max-w-sm mx-auto space-y-2.5 text-left bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs font-semibold">
+            <div className={`flex items-center gap-2.5 ${processingStage >= 1 ? 'text-blue-700' : 'text-slate-400'}`}>
+              <span className={`w-2 h-2 rounded-full ${processingStage >= 1 ? 'bg-blue-600' : 'bg-slate-300'}`} />
+              <span>1. Validating file signature & storing original</span>
             </div>
-            <div className={`flex items-center gap-2.5 ${processingStage >= 2 ? 'text-blue-600' : 'text-slate-400'}`}>
-              <span className={`w-2 h-2 rounded-full ${processingStage >= 2 ? 'bg-blue-600 animate-pulse' : 'bg-slate-300'}`} />
-              <span>2. Detecting items & product names</span>
+            <div className={`flex items-center gap-2.5 ${processingStage >= 2 ? 'text-blue-700' : 'text-slate-400'}`}>
+              <span className={`w-2 h-2 rounded-full ${processingStage >= 2 ? 'bg-blue-600' : 'bg-slate-300'}`} />
+              <span>2. Extracting PDF text & rendering pages</span>
             </div>
-            <div className={`flex items-center gap-2.5 ${processingStage >= 3 ? 'text-blue-600' : 'text-slate-400'}`}>
-              <span className={`w-2 h-2 rounded-full ${processingStage >= 3 ? 'bg-blue-600 animate-pulse' : 'bg-slate-300'}`} />
-              <span>3. Extracting quantities & unit prices</span>
+            <div className={`flex items-center gap-2.5 ${processingStage >= 3 ? 'text-blue-700' : 'text-slate-400'}`}>
+              <span className={`w-2 h-2 rounded-full ${processingStage >= 3 ? 'bg-blue-600' : 'bg-slate-300'}`} />
+              <span>3. Running OCR & preprocessing scanned layers</span>
             </div>
-            <div className={`flex items-center gap-2.5 ${processingStage >= 4 ? 'text-blue-600' : 'text-slate-400'}`}>
-              <span className={`w-2 h-2 rounded-full ${processingStage >= 4 ? 'bg-blue-600 animate-pulse' : 'bg-slate-300'}`} />
-              <span>4. Calculating totals & reconciling taxes</span>
+            <div className={`flex items-center gap-2.5 ${processingStage >= 4 ? 'text-blue-700' : 'text-slate-400'}`}>
+              <span className={`w-2 h-2 rounded-full ${processingStage >= 4 ? 'bg-blue-600' : 'bg-slate-300'}`} />
+              <span>4. Structuring invoice fields & duplicate checks</span>
             </div>
           </div>
         </div>
       )}
 
-      {/* ------------------------------------------------------------- */}
-      {/* 3. STEP: EDITABLE REVIEW FORM (HUMAN VERIFICATION) */}
-      {/* ------------------------------------------------------------- */}
-      {step === 'review' && extractedData && (
-        <div className="space-y-4 pt-1">
-          <div className="flex items-center justify-between p-3 bg-emerald-50 border border-emerald-200 rounded-2xl">
-            <div className="flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span className="text-xs font-bold text-emerald-800">
-                Extracted with {Math.round(extractedData.confidence * 100)}% Confidence
-              </span>
-            </div>
-            <button
-              onClick={() => setStep('capture')}
-              className="text-xs font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1 cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Retake</span>
-            </button>
-          </div>
-
-          {/* Supplier & Bill Metadata */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-xs">
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                Supplier / Vendor
-              </label>
-              <input
-                type="text"
-                value={extractedData.supplier || ''}
-                onChange={(e) => setExtractedData({ ...extractedData, supplier: e.target.value })}
-                className="w-full p-2 bg-white rounded-lg border border-slate-200 font-semibold"
-                placeholder="Vendor Name"
-              />
-            </div>
-            <div>
-              <label className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-1">
-                Bill / Invoice Number
-              </label>
-              <input
-                type="text"
-                value={extractedData.billNumber || ''}
-                onChange={(e) => setExtractedData({ ...extractedData, billNumber: e.target.value })}
-                className="w-full p-2 bg-white rounded-lg border border-slate-200 font-semibold"
-                placeholder="Bill #INV-XXXX"
-              />
-            </div>
-          </div>
-
-          {/* Line Items Table */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                Extracted Line Items ({extractedData.items.length})
-              </span>
-              <button
-                type="button"
-                onClick={handleAddBlankItem}
-                className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Add Row</span>
-              </button>
-            </div>
-
-            <div className="max-h-56 overflow-y-auto space-y-1.5 border border-slate-200 rounded-2xl p-2 bg-white">
-              {extractedData.items.map((item, idx) => (
-                <div key={idx} className="flex items-center gap-2 p-2 bg-slate-50 rounded-xl text-xs">
-                  <input
-                    type="text"
-                    value={item.name}
-                    onChange={(e) => handleItemFieldChange(idx, 'name', e.target.value)}
-                    className="grow p-1.5 bg-white rounded-lg border border-slate-200 font-medium"
-                    placeholder="Item description"
-                  />
-                  <input
-                    type="number"
-                    min="1"
-                    value={item.quantity}
-                    onChange={(e) => handleItemFieldChange(idx, 'quantity', e.target.value)}
-                    className="w-14 p-1.5 bg-white rounded-lg border border-slate-200 text-center font-semibold"
-                    title="Quantity"
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    value={item.unitPrice}
-                    onChange={(e) => handleItemFieldChange(idx, 'unitPrice', e.target.value)}
-                    className="w-20 p-1.5 bg-white rounded-lg border border-slate-200 text-right font-bold tabular-nums"
-                    title="Unit Price"
-                  />
-                  <span className="min-w-[60px] text-right font-bold text-slate-900 tabular-nums">
-                    ₹{item.total.toLocaleString('en-IN')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveItem(idx)}
-                    className="p-1 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Payment Option & Authoritative Totals */}
-          <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-slate-600">Payment:</span>
-              <button
-                type="button"
-                onClick={() => setPaymentChoice('full')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                  paymentChoice === 'full' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-700 border border-slate-200'
-                }`}
-              >
-                Paid
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentChoice('udhaar')}
-                className={`px-2.5 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
-                  paymentChoice === 'udhaar' ? 'bg-rose-600 text-white' : 'bg-white text-slate-700 border border-slate-200'
-                }`}
-              >
-                Udhaar
-              </button>
-            </div>
-
-            <div className="text-right">
-              <span className="text-slate-400 text-[10px] uppercase font-bold block">Total Amount</span>
-              <span className="text-lg font-bold text-slate-900 tabular-nums">
-                ₹{extractedData.totalAmount.toLocaleString('en-IN')}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-            <Button type="button" variant="secondary" size="sm" onClick={handleFallback}>
-              Enter Manually
-            </Button>
-            <Button
-              type="button"
-              loading={isSaving}
-              onClick={handleSaveVerifiedBill}
-              icon={<Check className="w-4 h-4" />}
-            >
-              Confirm & Save Bill
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* ------------------------------------------------------------- */}
-      {/* 4. ERROR & GRACEFUL FALLBACK */}
-      {/* ------------------------------------------------------------- */}
+      {/* ERROR */}
       {step === 'error' && (
         <div className="py-6 text-center space-y-4">
           <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto border border-amber-200">
@@ -658,16 +463,15 @@ export const BillScanModal: React.FC<BillScanModalProps> = ({
           </div>
           <div>
             <h4 className="text-base font-bold text-slate-900">
-              Couldn't read this bill automatically.
+              Document Extraction Could Not Complete
             </h4>
-            <p className="text-xs text-slate-500 max-w-sm mx-auto mt-1">
-              {errorMessage || 'The lighting, blur, or receipt format made automatic extraction uncertain.'}
+            <p className="text-xs text-slate-600 max-w-md mx-auto mt-1">
+              {errorMessage || 'Please try a clearer file, an unprotected PDF, or enter the bill manually.'}
             </p>
           </div>
-
           <div className="flex items-center justify-center gap-3 pt-2">
             <Button variant="secondary" onClick={() => setStep('capture')}>
-              Try Again
+              Try Another Document
             </Button>
             <Button onClick={handleFallback} icon={<FileText className="w-4 h-4" />}>
               Enter Manually

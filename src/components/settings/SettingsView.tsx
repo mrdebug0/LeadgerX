@@ -35,6 +35,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [currency, setCurrency] = useState(store.currency || 'INR');
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [loadingAudit, setLoadingAudit] = useState(false);
 
@@ -62,6 +63,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     e.preventDefault();
     setSaving(true);
     setSuccessMsg(false);
+    setErrorMsg(null);
     try {
       await api.updateStore({
         name,
@@ -75,7 +77,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onStoreUpdated();
       setTimeout(() => setSuccessMsg(false), 3000);
     } catch (err: any) {
-      alert(err?.message || 'Failed to update store');
+      setErrorMsg(err?.message || 'Failed to update store');
     } finally {
       setSaving(false);
     }
@@ -142,6 +144,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold rounded-xl flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600" />
               <span>Store profile updated successfully!</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold rounded-xl">
+              {errorMsg}
             </div>
           )}
 

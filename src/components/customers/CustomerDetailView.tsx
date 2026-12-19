@@ -1,11 +1,12 @@
 import React from 'react';
 import { CustomerConversation } from '../chat/CustomerConversation';
-import { TransactionType } from '../../types';
+import { Transaction, TransactionType } from '../../types';
 
 interface CustomerDetailViewProps {
   customerId: string;
   onBack: () => void;
   onAddEntryForCustomer: (customerId: string, defaultType?: 'sale' | 'payment') => void;
+  onEditTransaction?: (tx: Transaction) => void;
   onOpenScanBillForCustomer?: (customerId: string) => void;
   onOpenVoiceEntryForCustomer?: (customerId: string) => void;
 }
@@ -14,6 +15,7 @@ export const CustomerDetailView: React.FC<CustomerDetailViewProps> = ({
   customerId,
   onBack,
   onAddEntryForCustomer,
+  onEditTransaction,
   onOpenScanBillForCustomer,
   onOpenVoiceEntryForCustomer,
 }) => {
@@ -23,7 +25,8 @@ export const CustomerDetailView: React.FC<CustomerDetailViewProps> = ({
         customerId={customerId}
         onBack={onBack}
         onAddEntry={(type?: TransactionType) => onAddEntryForCustomer(customerId, type as any || 'sale')}
-        onOpenScanBill={(mode) => onOpenScanBillForCustomer?.(customerId)}
+        onEditTransaction={onEditTransaction}
+        onOpenScanBill={() => onOpenScanBillForCustomer?.(customerId)}
         onOpenVoiceEntry={() => onOpenVoiceEntryForCustomer?.(customerId)}
         isTwoPanel={false}
       />

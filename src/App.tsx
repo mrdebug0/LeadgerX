@@ -2,16 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { MarketingPage } from './components/marketing/MarketingPage';
 import { AuthPages } from './components/auth/AuthPages';
-import { AppLayout, AppView } from './components/layout/AppLayout';
-import { DashboardView } from './components/dashboard/DashboardView';
-import { ChatView } from './components/chat/ChatView';
-import { CustomersView } from './components/customers/CustomersView';
-import { CustomerDetailView } from './components/customers/CustomerDetailView';
-import { EntriesView } from './components/entries/EntriesView';
-import { ReportsView } from './components/reports/ReportsView';
-import { NotificationsView } from './components/notifications/NotificationsView';
-import { SettingsView } from './components/settings/SettingsView';
-import { AIView } from './components/ai/AIView';
+import { LedgerWorkspace } from './components/workspace/LedgerWorkspace';
 import { AddEntryModal, AddEntryDraftData } from './components/entries/AddEntryModal';
 import { BillScanModal } from './components/entries/BillScanModal';
 import { VoiceEntryModal } from './components/entries/VoiceEntryModal';
@@ -21,11 +12,9 @@ import { api } from './api/client';
 function AppContent() {
   const { user, store, loading, logout, refreshStore, demoLogin } = useAuth();
 
-  // Navigation states with persistence
+  // Public routes remain untouched
   const [publicRoute, setPublicRoute] = useState<'marketing' | 'login' | 'signup'>('marketing');
-  const [currentView, setCurrentView] = useState<AppView>(() => {
-    return (localStorage.getItem('leadgerx_view') as any) || 'dashboard';
-  });
+
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(() => {
     return localStorage.getItem('leadgerx_selected_customer_id');
   });
@@ -33,51 +22,53 @@ function AppContent() {
 
   // Data states
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [unreadNotifsCount, setUnreadNotifsCount] = useState(0);
 
   // Modals
   const [isAddEntryOpen, setIsAddEntryOpen] = useState(false);
   const [addEntryType, setAddEntryType] = useState<TransactionType>('sale');
   const [addEntryCustomerId, setAddEntryCustomerId] = useState<string | undefined>(undefined);
   const [fallbackDraftData, setFallbackDraftData] = useState<AddEntryDraftData | null>(null);
+  const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
 
   const [isScanBillOpen, setIsScanBillOpen] = useState(false);
   const [scanBillMode, setScanBillMode] = useState<'camera' | 'upload'>('camera');
   const [isVoiceEntryOpen, setIsVoiceEntryOpen] = useState(false);
 
-  // Load app data when user is logged in
   useEffect(() => {
     if (user) {
-      const savedView = localStorage.getItem('leadgerx_view') as any;
-      if (!savedView) {
-        setCurrentView('dashboard');
-        setSelectedCustomerId(null);
-      }
       loadAppData();
     }
   }, [user]);
 
   const loadAppData = async () => {
     try {
-      const [cList, tList, nList] = await Promise.all([
-        api.getCustomers(),
-        api.getTransactions(),
-        api.getNotifications(),
-      ]);
+      const cList = await api.getCustomers();
       setCustomers(cList);
-      setTransactions(tList);
-      setUnreadNotifsCount(nList.filter((n) => !n.read).length);
+      setSelectedCustomerId((prev) => {
+        if (prev && cList.some((c) => c.id === prev)) return prev;
+        if (typeof window !== 'undefined' && window.innerWidth >= 768 && cList.length > 0) {
+          return cList[0].id;
+        }
+        return null;
+      });
     } catch (err) {
-      console.error('Failed to load application data:', err);
+      console.error('Failed to load customers:', err);
     }
   };
 
   const handleOpenAddEntry = (type: TransactionType = 'sale', customerId?: string) => {
     setFallbackDraftData(null);
+    setEditingTransaction(null);
     setAddEntryType(type);
-    const targetCId = customerId || selectedCustomerId || undefined;
-    setAddEntryCustomerId(targetCId);
+    setAddEntryCustomerId(customerId || selectedCustomerId || undefined);
+    setIsAddEntryOpen(true);
+  };
+
+  const handleEditTransaction = (tx: Transaction) => {
+    setFallbackDraftData(null);
+    setEditingTransaction(tx);
+    setAddEntryType(tx.type);
+    setAddEntryCustomerId(tx.customerId || undefined);
     setIsAddEntryOpen(true);
   };
 
@@ -90,27 +81,6 @@ function AppContent() {
     }
   };
 
-  const handleSelectCustomerFromDashboard = (id: string) => {
-    handleSelectCustomer(id);
-    setCurrentView('chat');
-    localStorage.setItem('leadgerx_view', 'chat');
-  };
-
-  const handleBackToCustomers = () => {
-    setSelectedCustomerId(null);
-    localStorage.removeItem('leadgerx_selected_customer_id');
-    loadAppData();
-  };
-
-  const handleChangeView = (view: AppView) => {
-    if (view !== 'chat' && view !== 'customers') {
-      setSelectedCustomerId(null);
-      localStorage.removeItem('leadgerx_selected_customer_id');
-    }
-    setCurrentView(view);
-    localStorage.setItem('leadgerx_view', view);
-  };
-
   const handleEntrySuccess = (customerId?: string) => {
     loadAppData();
     setRefreshKey((k) => k + 1);
@@ -119,22 +89,24 @@ function AppContent() {
     }
   };
 
-  // If session is loading, show minimal splash
+  // LeadgerX Blue/Slate Liquid Glass splash screen while checking session
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white font-display font-bold text-2xl flex items-center justify-center shadow-lg shadow-blue-500/20 animate-pulse">
+      <div className="min-h-screen lx-chat-ambient flex items-center justify-center overflow-hidden relative">
+        <div className="lx-ambient-orb-1 w-80 h-80 rounded-full absolute -top-20 -left-16 pointer-events-none" aria-hidden="true" />
+        <div className="lx-ambient-orb-2 w-72 h-72 rounded-full absolute bottom-10 -right-12 pointer-events-none" aria-hidden="true" />
+        <div className="relative z-10 flex flex-col items-center gap-3">
+          <div className="w-12 h-12 rounded-2xl lx-liquid-blue text-white font-display font-bold text-xl flex items-center justify-center">
             LX
           </div>
-          <p className="text-xs font-semibold text-slate-500">Initializing LeadgerX...</p>
+          <p className="text-xs font-medium text-slate-600">Opening your khata...</p>
         </div>
       </div>
     );
   }
 
   // -----------------------------------------------------------------
-  // 1. PUBLIC EXPERIENCE: Marketing Website & Separate Auth
+  // 1. PUBLIC EXPERIENCE: Kept untouched as requested
   // -----------------------------------------------------------------
   if (!user) {
     if (publicRoute === 'login') {
@@ -142,9 +114,7 @@ function AppContent() {
         <AuthPages
           initialMode="login"
           onNavigateHome={() => setPublicRoute('marketing')}
-          onSuccess={() => {
-            // Logged in
-          }}
+          onSuccess={() => {}}
         />
       );
     }
@@ -154,9 +124,7 @@ function AppContent() {
         <AuthPages
           initialMode="signup"
           onNavigateHome={() => setPublicRoute('marketing')}
-          onSuccess={() => {
-            // Logged in
-          }}
+          onSuccess={() => {}}
         />
       );
     }
@@ -177,166 +145,89 @@ function AppContent() {
   }
 
   // -----------------------------------------------------------------
-  // 2. AUTHENTICATED APPLICATION
+  // 2. AUTHENTICATED WORKSPACE: LeadgerX Blue/Slate Apple Liquid Glass
   // -----------------------------------------------------------------
   return (
-    <AppLayout
-      currentView={currentView}
-      onChangeView={handleChangeView}
-      unreadNotificationsCount={unreadNotifsCount}
-      onOpenAddEntry={handleOpenAddEntry}
-      onOpenVoiceEntry={() => setIsVoiceEntryOpen(true)}
-      onOpenScanBill={(mode) => {
-        setScanBillMode(mode || 'camera');
-        setIsScanBillOpen(true);
-      }}
-    >
-      {/* 1. Dashboard (Home) View */}
-      {currentView === 'dashboard' && (
-        <DashboardView
-          storeName={store?.name || 'My Store'}
-          userName={user.name}
-          customers={customers}
-          transactions={transactions}
-          onOpenAddEntry={handleOpenAddEntry}
-          onOpenVoiceEntry={() => setIsVoiceEntryOpen(true)}
-          onOpenScanBill={(mode) => {
-            setScanBillMode(mode || 'camera');
-            setIsScanBillOpen(true);
-          }}
-          onSelectCustomer={handleSelectCustomerFromDashboard}
-          onNavigateEntries={() => handleChangeView('entries')}
-          onNavigateCustomers={() => handleChangeView('customers')}
-        />
-      )}
+    <>
+      <LedgerWorkspace
+        user={user}
+        store={
+          store || {
+            id: user.storeId,
+            name: 'My Store',
+            ownerId: user.id,
+            businessType: 'kirana',
+            phone: '',
+            email: user.email,
+            address: '',
+            currency: 'INR',
+            createdAt: new Date().toISOString(),
+          }
+        }
+        customers={customers}
+        selectedCustomerId={selectedCustomerId}
+        refreshKey={refreshKey}
+        onSelectCustomer={handleSelectCustomer}
+        onOpenAddEntry={handleOpenAddEntry}
+        onEditTransaction={handleEditTransaction}
+        onOpenScanBill={(mode, targetCustomerId) => {
+          setScanBillMode(mode || 'camera');
+          setAddEntryCustomerId(targetCustomerId === null ? undefined : targetCustomerId || undefined);
+          setIsScanBillOpen(true);
+        }}
+        onOpenVoiceEntry={() => {
+          setAddEntryCustomerId(selectedCustomerId || undefined);
+          setIsVoiceEntryOpen(true);
+        }}
+        onRefresh={() => {
+          loadAppData();
+          setRefreshKey((k) => k + 1);
+        }}
+        onStoreUpdated={() => {
+          refreshStore();
+          loadAppData();
+        }}
+        onLogout={() => {
+          localStorage.removeItem('leadgerx_selected_customer_id');
+          localStorage.removeItem('leadgerx_view');
+          logout();
+        }}
+      />
 
-      {/* 2. Chat-First Customer View */}
-      {currentView === 'chat' && (
-        <ChatView
-          key={`chat_${refreshKey}`}
-          customers={customers}
-          selectedCustomerId={selectedCustomerId}
-          onSelectCustomer={handleSelectCustomer}
-          onOpenAddEntry={(type, cId) => handleOpenAddEntry(type || 'sale', cId || selectedCustomerId || undefined)}
-          onOpenScanBill={(mode) => {
-            setScanBillMode(mode || 'camera');
-            setAddEntryCustomerId(selectedCustomerId || undefined);
-            setIsScanBillOpen(true);
-          }}
-          onOpenVoiceEntry={() => {
-            setAddEntryCustomerId(selectedCustomerId || undefined);
-            setIsVoiceEntryOpen(true);
-          }}
-          onRefresh={loadAppData}
-          onNavigateCustomers={() => handleChangeView('customers')}
-        />
-      )}
-
-      {/* 3. Customers View & Detail Timeline */}
-      {currentView === 'customers' && (
-        selectedCustomerId ? (
-          <CustomerDetailView
-            key={`${selectedCustomerId}_${refreshKey}`}
-            customerId={selectedCustomerId}
-            onBack={handleBackToCustomers}
-            onAddEntryForCustomer={(cId, defType) => handleOpenAddEntry(defType || 'sale', cId)}
-            onOpenScanBillForCustomer={(cId) => {
-              setAddEntryCustomerId(cId);
-              setScanBillMode('camera');
-              setIsScanBillOpen(true);
-            }}
-            onOpenVoiceEntryForCustomer={(cId) => {
-              setAddEntryCustomerId(cId);
-              setIsVoiceEntryOpen(true);
-            }}
-          />
-        ) : (
-          <CustomersView
-            customers={customers}
-            onSelectCustomer={(id) => {
-              setSelectedCustomerId(id);
-              localStorage.setItem('leadgerx_selected_customer_id', id);
-            }}
-            onRefresh={loadAppData}
-          />
-        )
-      )}
-
-      {/* 4. AI Assistant View */}
-      {currentView === 'ai' && (
-        <AIView
-          customers={customers}
-          transactions={transactions}
-          onOpenVoiceEntry={() => setIsVoiceEntryOpen(true)}
-          onOpenScanBill={(mode) => {
-            setScanBillMode(mode || 'camera');
-            setIsScanBillOpen(true);
-          }}
-          onSelectCustomer={(id) => {
-            handleSelectCustomer(id);
-            setCurrentView('chat');
-            localStorage.setItem('leadgerx_view', 'chat');
-          }}
-        />
-      )}
-
-      {/* 5. Entries View */}
-      {currentView === 'entries' && (
-        <EntriesView
-          transactions={transactions}
-          onOpenAddEntry={handleOpenAddEntry}
-          onRefresh={loadAppData}
-        />
-      )}
-
-      {/* 6. Reports View */}
-      {currentView === 'reports' && <ReportsView />}
-
-      {/* 7. Notifications View */}
-      {currentView === 'notifications' && <NotificationsView />}
-
-      {/* 8. Settings View */}
-      {currentView === 'settings' && store && (
-        <SettingsView
-          store={store}
-          currentUser={user}
-          onStoreUpdated={() => {
-            refreshStore();
-            loadAppData();
-          }}
-          onLogout={() => {
-            localStorage.removeItem('leadgerx_selected_customer_id');
-            localStorage.removeItem('leadgerx_view');
-            logout();
-          }}
-        />
-      )}
-
-      {/* Global Entry Modals */}
+      {/* Shared Entry / Scan / Voice Modals */}
       <AddEntryModal
         isOpen={isAddEntryOpen}
         onClose={() => {
           setIsAddEntryOpen(false);
           setFallbackDraftData(null);
+          setEditingTransaction(null);
         }}
-        onSuccess={(cId) => handleEntrySuccess(cId || addEntryCustomerId || selectedCustomerId || undefined)}
+        onSuccess={(cId) =>
+          handleEntrySuccess(cId || addEntryCustomerId || selectedCustomerId || undefined)
+        }
         preselectedCustomerId={addEntryCustomerId || selectedCustomerId || undefined}
         preselectedType={addEntryType}
         initialDraftData={fallbackDraftData}
+        editingTransaction={editingTransaction}
       />
 
       <BillScanModal
         isOpen={isScanBillOpen}
         onClose={() => setIsScanBillOpen(false)}
-        onSuccess={(cId) => handleEntrySuccess(cId || addEntryCustomerId || selectedCustomerId || undefined)}
+        onSuccess={(cId) =>
+          handleEntrySuccess(cId || addEntryCustomerId || selectedCustomerId || undefined)
+        }
         customers={customers}
         initialMode={scanBillMode}
         preselectedCustomerId={addEntryCustomerId || selectedCustomerId || undefined}
+        onCustomerCreated={loadAppData}
         onFallbackToManual={(partial) => {
           setIsScanBillOpen(false);
           setFallbackDraftData(partial || null);
-          setAddEntryType(partial?.type || 'purchase');
-          setAddEntryCustomerId(partial?.customerId || addEntryCustomerId || selectedCustomerId || undefined);
+          setAddEntryType(partial?.type || 'sale');
+          setAddEntryCustomerId(
+            partial?.customerId || addEntryCustomerId || selectedCustomerId || undefined
+          );
           setIsAddEntryOpen(true);
         }}
       />
@@ -344,18 +235,22 @@ function AppContent() {
       <VoiceEntryModal
         isOpen={isVoiceEntryOpen}
         onClose={() => setIsVoiceEntryOpen(false)}
-        onSuccess={(cId) => handleEntrySuccess(cId || addEntryCustomerId || selectedCustomerId || undefined)}
+        onSuccess={(cId) =>
+          handleEntrySuccess(cId || addEntryCustomerId || selectedCustomerId || undefined)
+        }
         customers={customers}
         preselectedCustomerId={addEntryCustomerId || selectedCustomerId || undefined}
         onFallbackToManual={(partial) => {
           setIsVoiceEntryOpen(false);
           setFallbackDraftData(partial || null);
           setAddEntryType(partial?.type || 'sale');
-          setAddEntryCustomerId(partial?.customerId || addEntryCustomerId || selectedCustomerId || undefined);
+          setAddEntryCustomerId(
+            partial?.customerId || addEntryCustomerId || selectedCustomerId || undefined
+          );
           setIsAddEntryOpen(true);
         }}
       />
-    </AppLayout>
+    </>
   );
 }
 

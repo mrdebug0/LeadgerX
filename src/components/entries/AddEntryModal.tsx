@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ShoppingCart,
   ShoppingBag,
@@ -14,13 +14,13 @@ import {
   X,
   ChevronDown,
   ChevronUp,
-  Receipt,
-  Sparkles,
+  FileMinus,
+  FilePlus,
 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
-import { Customer, Product, TransactionType } from '../../types';
+import { Customer, Product, Transaction, TransactionType } from '../../types';
 import { api } from '../../api/client';
 
 export interface AddEntryDraftData {
@@ -33,6 +33,7 @@ export interface AddEntryDraftData {
   udhaarAmount?: number;
   notes?: string;
   billNumber?: string;
+  description?: string;
 }
 
 interface AddEntryModalProps {
@@ -42,6 +43,7 @@ interface AddEntryModalProps {
   preselectedCustomerId?: string;
   preselectedType?: TransactionType;
   initialDraftData?: AddEntryDraftData | null;
+  editingTransaction?: Transaction | null;
 }
 
 interface EditableItem {
@@ -59,6 +61,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   preselectedCustomerId,
   preselectedType = 'sale',
   initialDraftData,
+  editingTransaction = null,
 }) => {
   const [type, setType] = useState<TransactionType>(preselectedType);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -69,7 +72,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   const [newCustName, setNewCustName] = useState('');
   const [newCustPhone, setNewCustPhone] = useState('');
 
-  // Items for sale/purchase/return
+  // Items for itemized bills
   const [items, setItems] = useState<EditableItem[]>([
     { id: '1', name: '', quantity: 1, unitPrice: '', total: 0 },
   ]);
@@ -77,21 +80,31 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
   // Direct payment or single-amount entry
   const [directAmount, setDirectAmount] = useState<number | ''>('');
 
-  // Payment state for sale: 'full' | 'udhaar' | 'partial'
+  // Payment state for sale / purchase: 'full' | 'udhaar' | 'partial'
   const [paymentChoice, setPaymentChoice] = useState<'full' | 'udhaar' | 'partial'>('full');
   const [paidAmount, setPaidAmount] = useState<number | ''>('');
-  const [paymentMode, setPaymentMode] = useState<'cash' | 'upi' | 'card' | 'credit' | 'bank_transfer'>('cash');
+  const [paymentMode, setPaymentMode] = useState<string>('cash');
 
-  // Progressive disclosure: Advanced fields hidden by default
+  // More options: GST, discounts, due date, description, notes, reference #
   const [showMoreOptions, setShowMoreOptions] = useState(false);
   const [notes, setNotes] = useState('');
+  const [description, setDescription] = useState('');
   const [billNumber, setBillNumber] = useState('');
+  const [txDate, setTxDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [dueDate, setDueDate] = useState('');
+  const [discountAmount, setDiscountAmount] = useState<number | ''>('');
+  const [cgstAmount, setCgstAmount] = useState<number | ''>('');
+  const [sgstAmount, setSgstAmount] = useState<number | ''>('');
+  const [igstAmount, setIgstAmount] = useState<number | ''>('');
 
-  // Review mode toggle for high-confidence review
   const [isReviewOpen, setIsReviewOpen] = useState(false);
-
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const idempotencyKey = useMemo(
+    () => `entry_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    [isOpen]
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -99,7 +112,52 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
       setError(null);
       setIsReviewOpen(false);
 
-      if (initialDraftData) {
+      if (editingTransaction) {
+        setType(editingTransaction.type);
+        setSelectedCustomerId(editingTransaction.customerId || '');
+        setBillNumber(editingTransaction.billNumber || '');
+        setNotes(editingTransaction.notes || '');
+        setDescription(editingTransaction.description || '');
+        setTxDate(
+          editingTransaction.date
+            ? new Date(editingTransaction.date).toISOString().split('T')[0]
+            : new Date().toISOString().split('T')[0]
+        );
+        setDueDate(editingTransaction.dueDate || '');
+        setPaymentMode(editingTransaction.paymentMode || 'cash');
+        setDiscountAmount(editingTransaction.discountAmount || '');
+        setCgstAmount(editingTransaction.cgstAmount || '');
+        setSgstAmount(editingTransaction.sgstAmount || '');
+        setIgstAmount(editingTransaction.igstAmount || '');
+
+        if (editingTransaction.items && editingTransaction.items.length > 0) {
+          setItems(
+            editingTransaction.items.map((it, idx) => ({
+              id: it.id || String(idx + 1),
+              name: it.name,
+              quantity: it.quantity || 1,
+              unitPrice: it.unitPrice,
+              total: it.total,
+            }))
+          );
+          setDirectAmount('');
+        } else {
+          setItems([{ id: '1', name: '', quantity: 1, unitPrice: '', total: 0 }]);
+          setDirectAmount(editingTransaction.totalAmount);
+        }
+
+        if (editingTransaction.udhaarAmount === 0) {
+          setPaymentChoice('full');
+          setPaidAmount(editingTransaction.paidAmount);
+        } else if (editingTransaction.paidAmount === 0) {
+          setPaymentChoice('udhaar');
+          setPaidAmount(0);
+        } else {
+          setPaymentChoice('partial');
+          setPaidAmount(editingTransaction.paidAmount);
+        }
+        setShowMoreOptions(true);
+      } else if (initialDraftData) {
         if (initialDraftData.type) setType(initialDraftData.type);
         if (initialDraftData.customerId) setSelectedCustomerId(initialDraftData.customerId);
         if (initialDraftData.items && initialDraftData.items.length > 0) {
@@ -127,7 +185,9 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           }
         }
         if (initialDraftData.notes) setNotes(initialDraftData.notes);
+        if (initialDraftData.description) setDescription(initialDraftData.description);
         if (initialDraftData.billNumber) setBillNumber(initialDraftData.billNumber);
+        setTxDate(new Date().toISOString().split('T')[0]);
       } else {
         setType(preselectedType);
         setSelectedCustomerId(preselectedCustomerId || '');
@@ -136,11 +196,19 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
         setDirectAmount('');
         setPaidAmount('');
         setPaymentChoice('full');
+        setPaymentMode('cash');
         setNotes('');
+        setDescription('');
+        setTxDate(new Date().toISOString().split('T')[0]);
+        setDueDate('');
+        setDiscountAmount('');
+        setCgstAmount('');
+        setSgstAmount('');
+        setIgstAmount('');
         setShowMoreOptions(false);
       }
     }
-  }, [isOpen, preselectedCustomerId, preselectedType, initialDraftData]);
+  }, [isOpen, preselectedCustomerId, preselectedType, initialDraftData, editingTransaction]);
 
   const loadData = async () => {
     try {
@@ -173,9 +241,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
     }
   };
 
-  // Mandatory Price Behavior:
-  // When user selects a known product, prefill its authoritative defaultPrice.
-  // When price is unknown, leave it blank (never default to ₹0 to represent blank).
   const handleItemProductSelect = (index: number, productName: string) => {
     const foundProd = products.find((p) => p.name.toLowerCase() === productName.toLowerCase());
     const newItems = [...items];
@@ -240,35 +305,49 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
     setItems((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Calculations
-  const calculatedSubtotal =
-    type === 'payment' || type === 'expense' || type === 'income'
-      ? typeof directAmount === 'number'
-        ? directAmount
-        : 0
-      : items.reduce((sum, item) => sum + (item.total || 0), 0);
+  const isSingleAmountType =
+    type === 'payment' ||
+    type === 'payment_received' ||
+    type === 'payment_made' ||
+    type === 'expense' ||
+    type === 'income' ||
+    type === 'credit' ||
+    type === 'debit';
 
-  // Compute effective paid and udhaar amounts
-  let effectivePaidAmount = calculatedSubtotal;
+  const lineItemsSubtotal = items.reduce((sum, item) => sum + (item.total || 0), 0);
+  const discNum = typeof discountAmount === 'number' ? discountAmount : 0;
+  const cgstNum = typeof cgstAmount === 'number' ? cgstAmount : 0;
+  const sgstNum = typeof sgstAmount === 'number' ? sgstAmount : 0;
+  const igstNum = typeof igstAmount === 'number' ? igstAmount : 0;
+  const totalTaxNum = cgstNum + sgstNum + igstNum;
+
+  const calculatedSubtotal = isSingleAmountType
+    ? typeof directAmount === 'number'
+      ? directAmount
+      : 0
+    : lineItemsSubtotal;
+
+  const grandTotal = isSingleAmountType
+    ? calculatedSubtotal
+    : Math.max(0, Number((calculatedSubtotal - discNum + totalTaxNum).toFixed(2)));
+
+  let effectivePaidAmount = grandTotal;
   let effectiveUdhaarAmount = 0;
 
-  if (type === 'sale') {
+  if (type === 'sale' || type === 'purchase') {
     if (paymentChoice === 'full') {
-      effectivePaidAmount = calculatedSubtotal;
+      effectivePaidAmount = grandTotal;
       effectiveUdhaarAmount = 0;
     } else if (paymentChoice === 'udhaar') {
       effectivePaidAmount = 0;
-      effectiveUdhaarAmount = calculatedSubtotal;
+      effectiveUdhaarAmount = grandTotal;
     } else if (paymentChoice === 'partial') {
       const numPaid = typeof paidAmount === 'number' ? paidAmount : 0;
       effectivePaidAmount = numPaid;
-      effectiveUdhaarAmount = Math.max(0, calculatedSubtotal - numPaid);
-    } else {
-      effectivePaidAmount = typeof paidAmount === 'number' ? paidAmount : calculatedSubtotal;
-      effectiveUdhaarAmount = Math.max(0, calculatedSubtotal - effectivePaidAmount);
+      effectiveUdhaarAmount = Math.max(0, Number((grandTotal - numPaid).toFixed(2)));
     }
-  } else if (type === 'payment') {
-    effectivePaidAmount = calculatedSubtotal;
+  } else if (type === 'payment' || type === 'payment_received' || type === 'payment_made') {
+    effectivePaidAmount = grandTotal;
     effectiveUdhaarAmount = 0;
   }
 
@@ -278,13 +357,13 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
     if (e) e.preventDefault();
     setError(null);
 
-    if (calculatedSubtotal <= 0) {
+    if (grandTotal <= 0) {
       setError('Please enter at least one item with a valid price or amount.');
       return;
     }
 
-    if (type === 'sale' && !selectedCustomerId && effectiveUdhaarAmount > 0) {
-      setError('A customer must be selected to record Udhaar.');
+    if ((type === 'sale' || type === 'purchase') && !selectedCustomerId && effectiveUdhaarAmount > 0) {
+      setError('A customer or supplier must be selected to record credit / Udhaar.');
       return;
     }
 
@@ -300,19 +379,41 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           total: it.total,
         }));
 
-      await api.createTransaction({
+      const payload: Partial<Transaction> & { idempotencyKey?: string } = {
         customerId: selectedCustomerId || undefined,
-        customerName: selectedCust ? selectedCust.name : (type === 'payment' ? 'Payment' : 'Counter Sale'),
-        type: type,
-        items: type === 'payment' || type === 'expense' || type === 'income' ? [] : cleanedItems,
-        totalAmount: calculatedSubtotal,
+        customerName:
+          selectedCust
+            ? selectedCust.name
+            : type === 'payment' || type === 'payment_received'
+            ? 'Payment Received'
+            : type === 'payment_made'
+            ? 'Payment Made'
+            : 'Counter Sale',
+        type,
+        items: isSingleAmountType ? [] : cleanedItems,
+        subtotal: calculatedSubtotal,
+        discountAmount: discNum,
+        cgstAmount: cgstNum,
+        sgstAmount: sgstNum,
+        igstAmount: igstNum,
+        taxAmount: totalTaxNum,
+        totalAmount: grandTotal,
         paidAmount: effectivePaidAmount,
         udhaarAmount: effectiveUdhaarAmount,
         paymentMode: effectiveUdhaarAmount > 0 && effectivePaidAmount === 0 ? 'credit' : paymentMode,
         billNumber: billNumber || `BILL-${Math.floor(1000 + Math.random() * 9000)}`,
+        dueDate: dueDate || undefined,
+        description: description.trim() || undefined,
         notes: notes.trim(),
-        date: new Date().toISOString(),
-      });
+        date: txDate ? new Date(`${txDate}T12:00:00Z`).toISOString() : new Date().toISOString(),
+        idempotencyKey,
+      };
+
+      if (editingTransaction) {
+        await api.updateTransaction(editingTransaction.id, payload);
+      } else {
+        await api.createTransaction(payload);
+      }
 
       onSuccess(selectedCustomerId || preselectedCustomerId);
       onClose();
@@ -323,13 +424,16 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
     }
   };
 
-  const types: { id: TransactionType; label: string; icon: any; desc: string }[] = [
-    { id: 'sale', label: 'Sale', icon: ShoppingCart, desc: 'Sell to customer' },
-    { id: 'payment', label: 'Payment', icon: CreditCard, desc: 'Settle udhaar dues' },
-    { id: 'purchase', label: 'Purchase', icon: ShoppingBag, desc: 'Vendor restock' },
-    { id: 'expense', label: 'Expense', icon: TrendingDown, desc: 'Shop bills & tea' },
-    { id: 'income', label: 'Income', icon: TrendingUp, desc: 'Other earnings' },
-    { id: 'return', label: 'Return', icon: RotateCcw, desc: 'Item returned' },
+  const types: { id: TransactionType; label: string; icon: any }[] = [
+    { id: 'sale', label: 'Sale', icon: ShoppingCart },
+    { id: 'payment', label: 'Payment In', icon: CreditCard },
+    { id: 'purchase', label: 'Purchase', icon: ShoppingBag },
+    { id: 'payment_made', label: 'Payment Out', icon: CreditCard },
+    { id: 'credit', label: 'Credit Note', icon: FileMinus },
+    { id: 'debit', label: 'Debit Note', icon: FilePlus },
+    { id: 'expense', label: 'Expense', icon: TrendingDown },
+    { id: 'income', label: 'Income', icon: TrendingUp },
+    { id: 'return', label: 'Return', icon: RotateCcw },
   ];
 
   const filteredCustomers = customers.filter(
@@ -342,8 +446,8 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Create Business Entry"
-      subtitle="Fast transaction entry with instant udhaar calculation"
+      title={editingTransaction ? `Edit Entry #${editingTransaction.billNumber}` : 'Create Business Entry'}
+      subtitle="Fast ledger entry with instant receivable/payable calculation & GST fields"
       maxWidth="lg"
     >
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -353,54 +457,51 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* STEP 1: WHAT ARE YOU RECORDING? (RADICAL SIMPLIFICATION) */}
-        {/* ------------------------------------------------------------- */}
+        {/* STEP 1: TRANSACTION TYPE */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-              1. What are you recording?
+              1. Transaction Type
             </span>
-            <span className="text-xs font-bold text-blue-600 capitalize">{type}</span>
+            <span className="text-xs font-bold text-blue-600 capitalize">{type.replace('_', ' ')}</span>
           </div>
 
-          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
             {types.map((t) => {
               const Icon = t.icon;
-              const isSelected = type === t.id;
+              const isSelected =
+                type === t.id || (t.id === 'payment' && type === 'payment_received');
               return (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => {
                     setType(t.id);
-                    if (t.id === 'payment') {
+                    if (t.id === 'payment' || t.id === 'payment_made') {
                       setPaidAmount('');
                       setPaymentChoice('full');
                     }
                   }}
-                  className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-1 ${
+                  className={`p-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-1 ${
                     isSelected
-                      ? 'bg-blue-600 text-white border-blue-600 shadow-sm shadow-blue-500/20'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
-                  <span className="text-xs font-semibold leading-tight">{t.label}</span>
+                  <span className="text-[11px] font-semibold leading-tight">{t.label}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* ------------------------------------------------------------- */}
-        {/* STEP 2: WHO IS THIS FOR? (CUSTOMER CONTEXT) */}
-        {/* ------------------------------------------------------------- */}
+        {/* STEP 2: PARTY / CUSTOMER */}
         {type !== 'expense' && type !== 'income' && (
           <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                2. Who is this for?
+                2. Customer / Supplier Party
               </span>
 
               {!isCreatingCustomer && (
@@ -415,7 +516,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
               )}
             </div>
 
-            {/* Selected customer pill banner if chosen */}
             {selectedCust ? (
               <div className="flex items-center justify-between p-2.5 bg-white rounded-xl border border-blue-200 text-xs">
                 <div className="flex items-center gap-2">
@@ -445,7 +545,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
             ) : isCreatingCustomer ? (
               <div className="p-3 bg-white rounded-xl border border-blue-200 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-900">Add New Customer</span>
+                  <span className="text-xs font-bold text-slate-900">Add New Party</span>
                   <button
                     type="button"
                     onClick={() => setIsCreatingCustomer(false)}
@@ -457,7 +557,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
-                    placeholder="Customer Name (e.g. Ramesh Sharma)"
+                    placeholder="Name (e.g. Ramesh Sharma)"
                     value={newCustName}
                     onChange={(e) => setNewCustName(e.target.value)}
                     className="text-xs p-2 bg-slate-50 rounded-lg border border-slate-200 font-medium"
@@ -465,7 +565,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                   <input
                     type="tel"
                     inputMode="tel"
-                    placeholder="Phone Number (e.g. 98765 43210)"
+                    placeholder="Phone Number"
                     value={newCustPhone}
                     onChange={(e) => setNewCustPhone(e.target.value)}
                     className="text-xs p-2 bg-slate-50 rounded-lg border border-slate-200 font-medium"
@@ -490,7 +590,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                   <Search className="w-3.5 h-3.5 absolute left-3 top-2.5 text-slate-400" />
                   <input
                     type="search"
-                    placeholder="Search customer by name or phone..."
+                    placeholder="Search customer or supplier by name or phone..."
                     value={customerSearch}
                     onChange={(e) => setCustomerSearch(e.target.value)}
                     className="w-full pl-8 pr-3 py-1.5 text-xs bg-white rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
@@ -505,7 +605,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                       selectedCustomerId === '' ? 'bg-blue-50 text-blue-700 font-semibold' : 'text-slate-600'
                     }`}
                   >
-                    <span>Counter / Walk-in Customer</span>
+                    <span>Counter / Walk-in Party</span>
                     {selectedCustomerId === '' && <Check className="w-3.5 h-3.5" />}
                   </button>
                   {filteredCustomers.slice(0, 8).map((c) => (
@@ -526,6 +626,10 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                           <span className="text-rose-600 font-bold tabular-nums text-[11px]">
                             ₹{c.pendingUdhaar} due
                           </span>
+                        ) : c.pendingUdhaar < 0 ? (
+                          <span className="text-amber-700 font-bold tabular-nums text-[11px]">
+                            ₹{Math.abs(c.pendingUdhaar)} payable
+                          </span>
                         ) : (
                           <span className="text-slate-400 text-[11px]">No dues</span>
                         )}
@@ -538,35 +642,36 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* STEP 3: WHAT DID THEY BUY / ENTER AMOUNT */}
-        {/* ------------------------------------------------------------- */}
-        {type === 'payment' || type === 'expense' || type === 'income' ? (
+        {/* STEP 3: AMOUNT OR LINE ITEMS */}
+        {isSingleAmountType ? (
           <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
             <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
               3. Enter Amount
             </span>
-            <div>
-              <Input
-                label={`${type === 'payment' ? 'Payment Received' : 'Amount'} (₹) *`}
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="any"
-                placeholder="Enter amount..."
-                value={directAmount}
-                onChange={(e) => setDirectAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
-                required
-              />
-            </div>
-            {/* Quick Presets for Shopkeeper */}
+            <Input
+              label={`${
+                type === 'payment' || type === 'payment_received'
+                  ? 'Payment Received'
+                  : type === 'payment_made'
+                  ? 'Payment Made'
+                  : 'Amount'
+              } (₹) *`}
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              placeholder="Enter amount..."
+              value={directAmount}
+              onChange={(e) => setDirectAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+              required
+            />
             <div className="flex flex-wrap gap-1.5 pt-1">
               {[100, 200, 500, 1000, 2000, 5000].map((amt) => (
                 <button
                   key={amt}
                   type="button"
                   onClick={() => setDirectAmount(amt)}
-                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 transition-colors cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-blue-50 cursor-pointer"
                 >
                   ₹{amt}
                 </button>
@@ -595,7 +700,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                   key={item.id}
                   className="p-3 bg-slate-50 rounded-2xl border border-slate-200/80 flex flex-col sm:flex-row items-center gap-2"
                 >
-                  {/* Product Search Input */}
                   <div className="w-full sm:grow">
                     <input
                       type="text"
@@ -611,7 +715,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2 w-full sm:w-auto">
-                    {/* Quantity */}
                     <div className="w-20">
                       <input
                         type="number"
@@ -625,7 +728,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                       />
                     </div>
 
-                    {/* Unit Price (Blank if unknown, mandatory rule!) */}
                     <div className="grow sm:w-28">
                       <input
                         type="number"
@@ -640,7 +742,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                       />
                     </div>
 
-                    {/* Total */}
                     <div className="text-right pr-1 min-w-[65px] shrink-0">
                       <span className="text-xs font-bold text-slate-900 tabular-nums">
                         ₹{item.total.toLocaleString('en-IN')}
@@ -670,31 +771,28 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* STEP 4: PAYMENT (PAID | PARTIAL | UDHAAR) */}
-        {/* ------------------------------------------------------------- */}
-        {type === 'sale' && (
+        {/* STEP 4: PAYMENT STATUS */}
+        {(type === 'sale' || type === 'purchase') && (
           <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
             <div className="flex items-center justify-between text-sm">
               <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                 4. Payment Status
               </span>
               <span className="font-bold text-slate-900 text-base tabular-nums">
-                Total: ₹{calculatedSubtotal.toLocaleString('en-IN')}
+                Total: ₹{grandTotal.toLocaleString('en-IN')}
               </span>
             </div>
 
-            {/* Quick 3-way choice */}
             <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => {
                   setPaymentChoice('full');
-                  setPaidAmount(calculatedSubtotal);
+                  setPaidAmount(grandTotal);
                 }}
                 className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer font-bold text-xs ${
                   paymentChoice === 'full'
-                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
+                    ? 'bg-emerald-600 text-white border-emerald-600'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -709,7 +807,7 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                 }}
                 className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer font-bold text-xs ${
                   paymentChoice === 'udhaar'
-                    ? 'bg-rose-600 text-white border-rose-600 shadow-sm'
+                    ? 'bg-rose-600 text-white border-rose-600'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -720,13 +818,13 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                 type="button"
                 onClick={() => {
                   setPaymentChoice('partial');
-                  if (typeof paidAmount !== 'number' || paidAmount === 0 || paidAmount === calculatedSubtotal) {
+                  if (typeof paidAmount !== 'number' || paidAmount === 0 || paidAmount === grandTotal) {
                     setPaidAmount('');
                   }
                 }}
                 className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer font-bold text-xs ${
                   paymentChoice === 'partial'
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                    ? 'bg-blue-600 text-white border-blue-600'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
@@ -734,7 +832,6 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
               </button>
             </div>
 
-            {/* Partial input & live Udhaar balance */}
             {paymentChoice === 'partial' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">
                 <div>
@@ -745,28 +842,21 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                     type="number"
                     inputMode="decimal"
                     min="0"
-                    max={calculatedSubtotal}
+                    max={grandTotal}
                     step="any"
                     placeholder="Amount paid upfront (₹)..."
                     value={paidAmount}
-                    onChange={(e) => {
-                      const v = e.target.value === '' ? '' : parseFloat(e.target.value);
-                      setPaidAmount(v);
-                    }}
+                    onChange={(e) => setPaidAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
                     className="w-full text-xs p-2.5 bg-white rounded-xl border border-slate-200 font-bold tabular-nums"
                   />
                 </div>
 
                 <div>
                   <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                    Remaining Udhaar (₹)
+                    Remaining Credit (₹)
                   </label>
                   <div className="p-2.5 rounded-xl bg-white border border-slate-200 text-right">
-                    <span
-                      className={`text-sm font-bold tabular-nums ${
-                        effectiveUdhaarAmount > 0 ? 'text-rose-600' : 'text-emerald-600'
-                      }`}
-                    >
+                    <span className={`text-sm font-bold tabular-nums ${effectiveUdhaarAmount > 0 ? 'text-rose-600' : 'text-emerald-600'}`}>
                       ₹{effectiveUdhaarAmount.toLocaleString('en-IN')}
                     </span>
                   </div>
@@ -776,30 +866,26 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           </div>
         )}
 
-        {/* ------------------------------------------------------------- */}
-        {/* COLLAPSIBLE MORE OPTIONS (TAX, NOTES, BILL #) */}
-        {/* ------------------------------------------------------------- */}
+        {/* COLLAPSIBLE MORE OPTIONS: DATES, GST, DISCOUNTS, DESCRIPTION */}
         <div className="border border-slate-200/80 rounded-2xl overflow-hidden bg-white">
           <button
             type="button"
             onClick={() => setShowMoreOptions(!showMoreOptions)}
             className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
           >
-            <span>More options (Payment mode, Bill #, Notes)</span>
+            <span>More options (Date, Due Date, GST, Discount, Bill #, Notes)</span>
             {showMoreOptions ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
           </button>
 
           {showMoreOptions && (
-            <div className="p-4 pt-1 space-y-3 border-t border-slate-100 bg-slate-50/50">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="p-4 pt-2 space-y-3 border-t border-slate-100 bg-slate-50/50 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                    Payment Mode
-                  </label>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Payment Mode</label>
                   <select
                     value={paymentMode}
-                    onChange={(e) => setPaymentMode(e.target.value as any)}
-                    className="w-full bg-white text-slate-900 text-xs rounded-xl border border-slate-200 py-2.5 px-3"
+                    onChange={(e) => setPaymentMode(e.target.value)}
+                    className="w-full bg-white text-slate-900 text-xs rounded-xl border border-slate-200 py-2 px-3"
                   >
                     <option value="cash">Cash</option>
                     <option value="upi">UPI / QR Code</option>
@@ -810,17 +896,71 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
                 </div>
 
                 <Input
-                  label="Bill / Invoice #"
+                  label="Transaction Date"
+                  type="date"
+                  value={txDate}
+                  onChange={(e) => setTxDate(e.target.value)}
+                />
+
+                <Input
+                  label="Due Date (Optional)"
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <Input
+                  label="Discount (₹)"
+                  type="number"
+                  step="0.01"
+                  value={discountAmount}
+                  onChange={(e) => setDiscountAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                />
+                <Input
+                  label="CGST (₹)"
+                  type="number"
+                  step="0.01"
+                  value={cgstAmount}
+                  onChange={(e) => setCgstAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                />
+                <Input
+                  label="SGST (₹)"
+                  type="number"
+                  step="0.01"
+                  value={sgstAmount}
+                  onChange={(e) => setSgstAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                />
+                <Input
+                  label="IGST (₹)"
+                  type="number"
+                  step="0.01"
+                  value={igstAmount}
+                  onChange={(e) => setIgstAmount(e.target.value === '' ? '' : parseFloat(e.target.value))}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input
+                  label="Reference / Invoice #"
                   type="text"
                   value={billNumber}
                   onChange={(e) => setBillNumber(e.target.value)}
                 />
+                <Input
+                  label="Description (Optional)"
+                  type="text"
+                  placeholder="Summary description"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
               </div>
 
               <Input
-                label="Optional Notes"
+                label="Notes"
                 type="text"
-                placeholder="e.g. Paid partial amount via Google Pay, rest promised on Sunday"
+                placeholder="Payment terms or delivery details..."
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />
@@ -828,29 +968,23 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
           )}
         </div>
 
-        {/* ------------------------------------------------------------- */}
-        {/* STEP 5: REVIEW MODAL / INLINE REVIEW SUMMARY & SUBMISSION */}
-        {/* ------------------------------------------------------------- */}
+        {/* SUBMIT BAR */}
         <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-slate-100">
           <div className="text-xs text-slate-500 font-medium">
-            {type === 'sale' && (
-              <span>
-                Total: <strong className="text-slate-900">₹{calculatedSubtotal}</strong> ·{' '}
-                {effectiveUdhaarAmount > 0 ? (
-                  <span className="text-rose-600 font-bold">₹{effectiveUdhaarAmount} Udhaar</span>
-                ) : (
-                  <span className="text-emerald-600 font-bold">Paid in full</span>
-                )}
-              </span>
-            )}
+            <span>
+              Total: <strong className="text-slate-900 tabular-nums">₹{grandTotal.toLocaleString('en-IN')}</strong> ·{' '}
+              {effectiveUdhaarAmount > 0 ? (
+                <span className="text-rose-600 font-bold tabular-nums">₹{effectiveUdhaarAmount.toLocaleString('en-IN')} Credit</span>
+              ) : (
+                <span className="text-emerald-600 font-bold">Paid in full</span>
+              )}
+            </span>
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
             <Button type="button" variant="secondary" onClick={onClose}>
               Cancel
             </Button>
-
-            {/* Quick Review dialog button */}
             <button
               type="button"
               onClick={() => setIsReviewOpen(true)}
@@ -858,84 +992,38 @@ export const AddEntryModal: React.FC<AddEntryModalProps> = ({
             >
               Review
             </button>
-
             <Button type="submit" loading={loading}>
-              Save Entry
+              {editingTransaction ? 'Update Entry' : 'Save Entry'}
             </Button>
           </div>
         </div>
       </form>
 
-      {/* ------------------------------------------------------------- */}
-      {/* STRUCTURED REVIEW DIALOG (FIFTH SCREEN IN PROGRESSIVE FLOW) */}
-      {/* ------------------------------------------------------------- */}
       {isReviewOpen && (
         <Modal
           isOpen={isReviewOpen}
           onClose={() => setIsReviewOpen(false)}
           title="Review Entry Summary"
-          subtitle="Confirm details before saving authoritative ledger record"
+          subtitle="Confirm details before updating authoritative ledger"
           maxWidth="sm"
         >
           <div className="space-y-4 pt-1">
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3 text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                <span className="text-xs text-slate-500 font-medium">Transaction Type</span>
-                <span className="text-xs font-bold uppercase text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                  {type}
-                </span>
+                <span className="text-slate-500 font-medium">Transaction Type</span>
+                <span className="font-bold uppercase text-blue-700">{type.replace('_', ' ')}</span>
               </div>
-
               <div className="flex items-center justify-between pb-2 border-b border-slate-200">
-                <span className="text-xs text-slate-500 font-medium">Customer</span>
-                <span className="text-xs font-bold text-slate-900">
-                  {selectedCust ? selectedCust.name : 'Counter Sale'}
-                </span>
+                <span className="text-slate-500 font-medium">Party</span>
+                <span className="font-bold text-slate-900">{selectedCust ? selectedCust.name : 'Counter / Direct'}</span>
               </div>
-
-              {items.length > 0 && items[0].name && (
-                <div className="space-y-1 pb-2 border-b border-slate-200">
-                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Items
-                  </span>
-                  {items.filter((it) => it.name.trim()).map((it, idx) => (
-                    <div key={idx} className="flex justify-between text-xs text-slate-800">
-                      <span>
-                        {it.name} ({it.quantity} × ₹{it.unitPrice})
-                      </span>
-                      <span className="font-bold tabular-nums">₹{it.total}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-
               <div className="flex items-center justify-between text-sm font-bold text-slate-900">
                 <span>Total Amount</span>
-                <span className="tabular-nums">₹{calculatedSubtotal}</span>
+                <span className="tabular-nums">₹{grandTotal.toLocaleString('en-IN')}</span>
               </div>
-
-              {type === 'sale' && (
-                <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-200">
-                  <span className="text-slate-600 font-medium">Payment State</span>
-                  <span
-                    className={`font-bold tabular-nums ${
-                      effectiveUdhaarAmount > 0 ? 'text-rose-600' : 'text-emerald-600'
-                    }`}
-                  >
-                    {effectiveUdhaarAmount > 0
-                      ? `₹${effectiveUdhaarAmount} Udhaar (Paid: ₹${effectivePaidAmount})`
-                      : 'Paid in Full'}
-                  </span>
-                </div>
-              )}
             </div>
-
             <div className="flex items-center justify-between gap-3 pt-2">
-              <Button
-                type="button"
-                variant="secondary"
-                onClick={() => setIsReviewOpen(false)}
-              >
+              <Button type="button" variant="secondary" onClick={() => setIsReviewOpen(false)}>
                 Edit
               </Button>
               <Button

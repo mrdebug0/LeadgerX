@@ -111,7 +111,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const logout = () => {
     localStorage.removeItem('leadgerx_view');
     localStorage.removeItem('leadgerx_selected_customer_id');
-    api.logout();
+    void api.logoutServer();
     setUser(null);
     setStore(null);
   };

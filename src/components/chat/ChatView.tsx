@@ -18,6 +18,7 @@ interface ChatViewProps {
   selectedCustomerId: string | null;
   onSelectCustomer: (id: string | null) => void;
   onOpenAddEntry: (type?: TransactionType, customerId?: string) => void;
+  onEditTransaction?: (tx: any) => void;
   onOpenScanBill: (mode?: 'camera' | 'upload') => void;
   onOpenVoiceEntry: () => void;
   onRefresh: () => void;
@@ -29,6 +30,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
   selectedCustomerId,
   onSelectCustomer,
   onOpenAddEntry,
+  onEditTransaction,
   onOpenScanBill,
   onOpenVoiceEntry,
   onRefresh,
@@ -166,7 +168,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 onClick={() => onSelectCustomer(c.id)}
                 className={`p-3.5 flex items-center justify-between cursor-pointer transition-colors ${
                   isSelected
-                    ? 'bg-blue-50/80 border-l-4 border-l-blue-600'
+                    ? 'bg-blue-50/90'
                     : 'hover:bg-slate-50'
                 }`}
               >
@@ -245,6 +247,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
               customerId={selectedCustomerId}
               onBack={() => onSelectCustomer(null)}
               onAddEntry={(type) => onOpenAddEntry(type, selectedCustomerId)}
+              onEditTransaction={onEditTransaction}
               onOpenScanBill={onOpenScanBill}
               onOpenVoiceEntry={onOpenVoiceEntry}
               onRefreshParent={onRefresh}

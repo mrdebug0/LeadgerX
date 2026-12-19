@@ -201,11 +201,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         if (found) {
           customerId = found.id;
         } else {
-          // Create new customer profile inline
+          // Create new customer profile inline when spoken customer doesn't exist yet
           const created = await api.createCustomer({
             name: parsedDraft.customerName,
-            phone: '+91 98000 00000',
-            notes: 'Created via voice transaction',
+            phone: '+91 00000 00000',
+            notes: 'Created from voice entry (please update phone number)',
           });
           customerId = created.id;
         }
@@ -225,10 +225,11 @@ export const VoiceEntryModal: React.FC<VoiceEntryModalProps> = ({
         totalAmount: parsedDraft.totalAmount,
         paidAmount: parsedDraft.paidAmount,
         udhaarAmount: parsedDraft.udhaarAmount,
-        paymentMode: parsedDraft.udhaarAmount > 0 ? 'credit' : 'cash',
+        paymentMode: parsedDraft.udhaarAmount > 0 ? 'credit' : parsedDraft.paymentMode || 'cash',
         billNumber: `BILL-${Math.floor(1000 + Math.random() * 9000)}`,
         notes: `Voice transaction: "${parsedDraft.rawTranscript}"`,
         date: new Date().toISOString(),
+        idempotencyKey: `voice_${Date.now()}`,
       });
 
       onSuccess(customerId || preselectedCustomerId);
