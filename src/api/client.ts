@@ -15,6 +15,11 @@ import {
 } from '../types';
 
 const TOKEN_KEY = 'leadgerx_auth_token';
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+
+function resolveUrl(endpoint: string): string {
+  return endpoint.startsWith('http') ? endpoint : `${API_BASE}${endpoint}`;
+}
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -40,7 +45,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(endpoint, {
+  const response = await fetch(resolveUrl(endpoint), {
     ...options,
     headers,
   });
@@ -65,7 +70,7 @@ async function downloadAuthenticatedBlob(endpoint: string, filename: string): Pr
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
-  const response = await fetch(endpoint, { headers });
+  const response = await fetch(resolveUrl(endpoint), { headers });
   if (!response.ok) {
     let errorMsg = `Download failed (${response.status})`;
     try {

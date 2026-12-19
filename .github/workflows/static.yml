@@ -30,6 +30,7 @@ jobs:
       - name: Build
         env:
           VITE_BASE: /LeadgerX/
+          VITE_API_URL: ${{ vars.VITE_API_URL }}
         run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5
