@@ -29,7 +29,7 @@ jobs:
         run: npm install
       - name: Build
         env:
-          VITE_BASE: /LeadgerX-2.0/
+          VITE_BASE: /LeadgerX/
         run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5
