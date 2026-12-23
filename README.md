@@ -1,4 +1,17 @@
-# LeadgerX — Business Ledger & AI Document Processing Platform
+# LeadgerX — AI-Powered Business Ledger & Document Processing
+
+A full-stack business management platform for retail shops and small businesses. LeadgerX combines customer and supplier ledgers, transaction tracking, and AI-assisted bill/invoice extraction in one workflow.
+
+<p>
+  <a href="https://mrdebug0.github.io/LeadgerX/">Project Site</a> ·
+  <a href="https://github.com/mrdebug0/LeadgerX">Source Code</a> ·
+  <a href="https://www.linkedin.com/in/prashant-menaria-43a7b4320/">LinkedIn</a> ·
+  <a href="https://github.com/mrdebug0">GitHub Profile</a>
+</p>
+
+> **Project status:** Under active development. See the implementation details and setup instructions below.
+
+---
 
 LeadgerX is a full-stack business accounting, customer receivable/payable (Udhaar) ledger, and AI-powered document extraction platform designed for kirana stores, retail counters, and wholesalers.
 
@@ -67,3 +80,13 @@ npm start
 npm run lint
 npx playwright test
 ```
+
+
+---
+
+## Author
+
+**Prashant Menaria** · B.Tech Computer Science & Engineering (2027)
+
+- GitHub: https://github.com/mrdebug0
+- LinkedIn: https://www.linkedin.com/in/prashant-menaria-43a7b4320/
